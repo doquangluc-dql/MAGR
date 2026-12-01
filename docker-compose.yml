@@ -63,6 +63,13 @@ services:
       MODAL_OCR_URL: "${MODAL_OCR_URL}"
       MODAL_WORKER_URL: "${MODAL_WORKER_URL}"
       MODAL_TRANSCRIBE_URL: "${MODAL_TRANSCRIBE_URL}"
+      WORKER_TOKEN: "${WORKER_TOKEN}"
+      CORS_ORIGINS: "${CORS_ORIGINS}"
+      SMTP_HOST: "${SMTP_HOST}"
+      SMTP_PORT: "${SMTP_PORT}"
+      SMTP_USER: "${SMTP_USER}"
+      SMTP_PASS: "${SMTP_PASS}"
+      MAIL_FROM: "${MAIL_FROM}"
     depends_on:
       postgres-db:
         condition: service_healthy

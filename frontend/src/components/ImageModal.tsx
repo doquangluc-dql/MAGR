@@ -25,7 +25,7 @@ export const ImageModal: React.FC<ImageModalProps> = ({ imageUrl, title, onClose
       <div
         onClick={(e) => e.stopPropagation()}
         style={{
-          backgroundColor: 'var(--bg-secondary, #1e293b)', borderRadius: '10px', padding: '12px',
+          backgroundColor: 'var(--bg-secondary)', borderRadius: '10px', padding: '12px',
           maxWidth: 'min(1000px, 100%)', maxHeight: '100%', display: 'flex', flexDirection: 'column', gap: '8px',
         }}
       >

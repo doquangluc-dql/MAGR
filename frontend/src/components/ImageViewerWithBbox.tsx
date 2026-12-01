@@ -67,7 +67,7 @@ export const ImageViewerWithBbox: React.FC<ImageViewerWithBboxProps> = ({
         flexWrap: 'wrap',
         gap: '8px',
         padding: '8px 12px',
-        backgroundColor: 'var(--bg-secondary, #1e293b)',
+        backgroundColor: 'var(--bg-secondary)',
         borderRadius: '8px',
         border: '1px solid var(--border-color, #334155)',
         fontSize: '13px'
@@ -75,19 +75,19 @@ export const ImageViewerWithBbox: React.FC<ImageViewerWithBboxProps> = ({
         {/* Status Indicator */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
           {ocrStatus === 'PROCESSING' && (
-            <span style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#38bdf8' }}>
+            <span style={{ display: 'flex', alignItems: 'center', gap: '6px', color: 'var(--info-color)' }}>
               <Loader2 size={16} className="animate-spin" style={{ animation: 'spin 1s linear infinite' }} />
               <span>Đang OCR (Modal GPU)...</span>
             </span>
           )}
           {ocrStatus === 'COMPLETED' && (
-            <span style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#34d399' }}>
+            <span style={{ display: 'flex', alignItems: 'center', gap: '6px', color: 'var(--success-color)' }}>
               <CheckCircle2 size={16} />
               <span>{hasRegions ? `Đã chép bài (${regions!.length} vùng)` : `Đã OCR (${validBboxes.length} vùng)`}</span>
             </span>
           )}
           {ocrStatus === 'FAILED' && (
-            <span style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#f87171' }}>
+            <span style={{ display: 'flex', alignItems: 'center', gap: '6px', color: 'var(--error-color)' }}>
               <AlertCircle size={16} />
               <span>OCR lỗi</span>
             </span>
@@ -117,7 +117,7 @@ export const ImageViewerWithBbox: React.FC<ImageViewerWithBboxProps> = ({
                 cursor: 'pointer',
                 border: '1px solid var(--border-color, #475569)',
                 backgroundColor: showBoxes ? 'rgba(56, 189, 248, 0.15)' : 'transparent',
-                color: showBoxes ? '#38bdf8' : 'var(--text-secondary, #94a3b8)',
+                color: showBoxes ? 'var(--info-color)' : 'var(--text-secondary, #94a3b8)',
                 transition: 'all 0.2s'
               }}
               title="Bật/Tắt hiển thị các khung nhận diện"
@@ -142,7 +142,7 @@ export const ImageViewerWithBbox: React.FC<ImageViewerWithBboxProps> = ({
                 cursor: 'pointer',
                 border: '1px solid var(--border-color, #475569)',
                 backgroundColor: showLatexDrawer ? 'rgba(168, 85, 247, 0.15)' : 'transparent',
-                color: showLatexDrawer ? '#c084fc' : 'var(--text-secondary, #94a3b8)',
+                color: showLatexDrawer ? 'var(--accent-color)' : 'var(--text-secondary, #94a3b8)',
                 transition: 'all 0.2s'
               }}
               title="Xem văn bản / công thức LaTeX trích xuất từ ảnh"
@@ -177,25 +177,25 @@ export const ImageViewerWithBbox: React.FC<ImageViewerWithBboxProps> = ({
       {/* Optional LaTeX Drawer */}
       {showLatexDrawer && ocrContent && !hasRegions && (
         <div style={{
-          backgroundColor: '#0f172a',
-          border: '1px solid #334155',
+          backgroundColor: 'var(--code-bg)',
+          border: '1px solid var(--border-color)',
           borderRadius: '8px',
           padding: '14px',
           fontSize: '13px',
           maxHeight: '220px',
           overflowY: 'auto'
         }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#c084fc', marginBottom: '8px', fontWeight: 600 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: 'var(--accent-color)', marginBottom: '8px', fontWeight: 600 }}>
             <Code size={16} />
             <span>Nội dung nhận diện (LaTeX/Text):</span>
           </div>
           <div style={{
-            backgroundColor: '#020617',
+            backgroundColor: 'var(--code-inner-bg)',
             padding: '10px',
             borderRadius: '6px',
             fontFamily: 'monospace',
             whiteSpace: 'pre-wrap',
-            color: '#e2e8f0',
+            color: 'var(--code-text)',
             lineHeight: 1.6
           }}>
             <MathRenderer math={ocrContent} />
@@ -207,7 +207,7 @@ export const ImageViewerWithBbox: React.FC<ImageViewerWithBboxProps> = ({
       <div style={{
         position: 'relative',
         width: '100%',
-        backgroundColor: '#090d16',
+        backgroundColor: 'var(--image-bg)',
         borderRadius: '8px',
         overflow: 'hidden',
         border: '1px solid var(--border-color, #334155)',
@@ -313,7 +313,7 @@ export const ImageViewerWithBbox: React.FC<ImageViewerWithBboxProps> = ({
                     <div style={{ color: '#94a3b8', fontSize: '10px', marginBottom: '4px', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
                       Vùng {item.label}:
                     </div>
-                    <div style={{ color: '#38bdf8', fontWeight: 500 }}>
+                    <div style={{ color: 'var(--info-color)', fontWeight: 500 }}>
                       <MathRenderer math={item.context} />
                     </div>
                   </div>

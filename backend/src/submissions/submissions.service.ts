@@ -52,6 +52,10 @@ export class SubmissionsService {
     const existing = await this.prisma.submission.findFirst({
       where: { studentId, questionId },
     });
+    // Chỉ chấp nhận đúng ảnh vừa được cấp link upload (getPresignedUrl), không cho gửi URL tùy ý
+    if (!existing || existing.imageUrl !== imageUrl) {
+      throw new BadRequestException('Ảnh bài làm không hợp lệ, vui lòng tải ảnh lên lại.');
+    }
 
     let submission;
     if (!existing) {
@@ -88,7 +92,7 @@ export class SubmissionsService {
       // Chạy ngầm (không await) để web phản hồi ngay cho sinh viên
       fetch(ocrUrl, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: this.modalHeaders(),
         body: JSON.stringify({
           image_url: submission.imageUrl,
           custom_id: submission.id,
@@ -149,13 +153,20 @@ export class SubmissionsService {
     });
   }
 
+  // Header gửi tới các endpoint Modal; WORKER_TOKEN để Modal từ chối request không đến từ backend
+  private modalHeaders(): Record<string, string> {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (process.env.WORKER_TOKEN) headers['X-Worker-Token'] = process.env.WORKER_TOKEN;
+    return headers;
+  }
+
   // Gọi dịch vụ Modal; thử lại 1 lần nếu lỗi mạng trước khi có phản hồi ("fetch failed", DNS...).
   // Không thử lại khi đã có phản hồi HTTP (kể cả lỗi), vì request có thể đã được xử lý.
   private async postJson(url: string, body: unknown, timeoutMs = 10 * 60 * 1000): Promise<Response> {
     const send = () =>
       fetch(url, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: this.modalHeaders(),
         body: JSON.stringify(body),
         signal: AbortSignal.timeout(timeoutMs),
       });
@@ -360,6 +371,7 @@ export class SubmissionsService {
         rubric_step_id: s.rubric_step_id,
         is_marked_incorrect: s.is_marked_incorrect,
         ai_reasoning: s.ai_reasoning,
+        rubric_issue: s.rubric_issue,
       })),
     });
   }

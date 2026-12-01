@@ -35,12 +35,26 @@ export class AppealsService {
       stepLabel = `Ý ${step.stepIndex}: ${step.latexContent}`;
     }
 
+    // Mỗi ý chấm (hoặc "cả câu") chỉ có 1 phản ánh đang chờ giáo viên trả lời; trả lời xong mới gửi tiếp được
+    const pending = await this.prisma.appeal.findFirst({
+      where: { submissionId: submission.id, rubricStepId: dto.rubricStepId || null, status: AppealStatus.OPEN },
+      select: { id: true },
+    });
+    if (pending) {
+      throw new BadRequestException(
+        dto.rubricStepId
+          ? 'Bạn đã có một phản ánh cho ý này đang chờ giáo viên trả lời.'
+          : 'Bạn đã có một phản ánh cho cả câu này đang chờ giáo viên trả lời.',
+      );
+    }
+
     return this.prisma.appeal.create({
       data: {
         submissionId: submission.id,
         studentId,
         rubricStepId: dto.rubricStepId || null,
         stepLabel,
+        title: dto.title.trim(),
         content: dto.content.trim(),
       },
       include: appealInclude,

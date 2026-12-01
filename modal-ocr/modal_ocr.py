@@ -9,6 +9,7 @@ from typing import Optional, List, Dict, Any
 
 import modal
 from pydantic import BaseModel, Field
+from fastapi import Header, HTTPException
 
 # --- 1. ĐỊNH NGHĨA CONTAINER IMAGE TRÊN MODAL ---
 # Hàm tải trước weights của model vào cache của Image
@@ -50,6 +51,13 @@ ocr_image = (
 
 # --- 2. KHỞI TẠO APP MODAL ---
 app = modal.App("unlimited-ocr-service")
+
+# Nạp WORKER_TOKEN (và các biến khác) từ .env.production lúc deploy, giống ai-worker
+_env_path = os.path.join(os.path.dirname(__file__), "..", ".env.production")
+try:
+    _secrets = [modal.Secret.from_dotenv(_env_path)] if os.path.exists(_env_path) else []
+except Exception:
+    _secrets = []
 
 
 # --- 3. PYDANTIC SCHEMA CHO ĐẦU VÀO & ĐẦU RA ---
@@ -106,6 +114,7 @@ def parse_ocr_output(raw_text: str) -> List[Dict[str, Any]]:
     gpu=["L4", "A10", "L40S"],
     scaledown_window=120,    # Giữ GPU ấm 2 phút sau mỗi request (thời gian chờ này vẫn bị tính tiền GPU)
     timeout=300,             # Giới hạn 5 phút cho mỗi request
+    secrets=_secrets,
 )
 class UnlimitedOCRModel:
     @modal.enter()
@@ -139,8 +148,12 @@ class UnlimitedOCRModel:
         print("Model đã sẵn sàng phục vụ!")
 
     @modal.fastapi_endpoint(method="POST")
-    def predict(self, req: OCRRequest) -> Dict[str, Any]:
+    def predict(self, req: OCRRequest, x_worker_token: Optional[str] = Header(default=None)) -> Dict[str, Any]:
         """Endpoint HTTP nhận POST request từ ứng dụng của bạn"""
+        # Có WORKER_TOKEN thì chỉ backend / ai-worker (gửi đúng header X-Worker-Token) mới dùng được GPU
+        expected = os.getenv("WORKER_TOKEN")
+        if expected and x_worker_token != expected:
+            raise HTTPException(status_code=401, detail="Unauthorized")
         import torch
 
         # 1. Tiếp nhận và lưu ảnh tạm thời

@@ -11,6 +11,11 @@ export class CreateAppealDto {
   rubricStepId?: string;
 
   @IsString()
+  @IsNotEmpty({ message: 'Vui lòng nhập tiêu đề phản ánh' })
+  @MaxLength(120, { message: 'Tiêu đề tối đa 120 ký tự' })
+  title: string;
+
+  @IsString()
   @IsNotEmpty()
   @MaxLength(2000)
   content: string;

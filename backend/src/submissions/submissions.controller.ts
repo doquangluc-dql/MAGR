@@ -1,5 +1,6 @@
 import { Controller, Post, Get, Delete, Body, Param, UseGuards, Request } from '@nestjs/common';
 import { SubmissionsService } from './submissions.service';
+import { AccessService } from '../common/access.service';
 import { GetPresignedUrlDto, ConfirmSubmissionDto, TriggerGradingDto } from './dto/submission.dto';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
@@ -9,7 +10,7 @@ import { EventPattern, Payload } from '@nestjs/microservices';
 
 @Controller('submissions')
 export class SubmissionsController {
-  constructor(private submissionsService: SubmissionsService) {}
+  constructor(private submissionsService: SubmissionsService, private access: AccessService) {}
 
   // RabbitMQ consumer for OCR results
   @EventPattern('ocr_result_event')
@@ -29,6 +30,7 @@ export class SubmissionsController {
   async getPresignedUrl(@Body() dto: GetPresignedUrlDto, @Request() req) {
     const hostHeader = req.headers.host || 'localhost:3000';
     const clientHost = hostHeader.split(':')[0];
+    await this.access.assertQuestionReadable(req.user.id, req.user.role, dto.questionId);
     return this.submissionsService.getPresignedUrl(req.user.id, dto.questionId, dto.contentType, clientHost);
   }
 
@@ -36,13 +38,15 @@ export class SubmissionsController {
   @Roles(Role.STUDENT)
   @Post()
   async confirmSubmission(@Body() dto: ConfirmSubmissionDto, @Request() req) {
+    await this.access.assertQuestionReadable(req.user.id, req.user.role, dto.questionId);
     return this.submissionsService.confirmSubmission(req.user.id, dto.questionId, dto.imageUrl);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.TEACHER)
   @Post('trigger-grading')
-  async triggerGrading(@Body() dto: TriggerGradingDto) {
+  async triggerGrading(@Body() dto: TriggerGradingDto, @Request() req) {
+    await this.access.assertSubmissionsOwner(req.user.id, dto.submissionIds);
     return this.submissionsService.triggerGrading(dto.submissionIds);
   }
 
@@ -50,14 +54,16 @@ export class SubmissionsController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.TEACHER)
   @Post(':id/transcribe')
-  async retranscribe(@Param('id') id: string) {
+  async retranscribe(@Param('id') id: string, @Request() req) {
+    await this.access.assertSubmissionsOwner(req.user.id, [id]);
     return this.submissionsService.retranscribe(id);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.TEACHER)
   @Get('question/:questionId')
-  async getSubmissionsByQuestion(@Param('questionId') questionId: string) {
+  async getSubmissionsByQuestion(@Param('questionId') questionId: string, @Request() req) {
+    await this.access.assertQuestionOwner(req.user.id, questionId);
     return this.submissionsService.getSubmissionsByQuestion(questionId);
   }
 

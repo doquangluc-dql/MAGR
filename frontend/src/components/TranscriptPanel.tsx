@@ -69,7 +69,7 @@ export const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
   // Đang chép
   if (status === 'PROCESSING') {
     return (
-      <div style={{ ...box, display: 'flex', alignItems: 'center', gap: '8px', color: '#38bdf8', fontSize: '14px' }}>
+      <div style={{ ...box, display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--info-color)', fontSize: '14px' }}>
         <Loader2 size={16} style={{ animation: 'spin 1s linear infinite' }} /> Đang chép bài bằng Gemini…
       </div>
     );
@@ -156,7 +156,7 @@ export const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
                 padding: '8px 10px',
                 borderRadius: '6px',
                 border: `1px solid ${active ? color : 'transparent'}`,
-                backgroundColor: active ? 'rgba(52, 211, 153, 0.08)' : 'rgba(255,255,255,0.02)',
+                backgroundColor: active ? 'rgba(52, 211, 153, 0.08)' : 'var(--surface-subtle)',
                 transition: 'background-color 0.15s, border-color 0.15s',
               }}
             >

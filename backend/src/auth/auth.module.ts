@@ -5,12 +5,13 @@ import { PrismaService } from '../prisma.service';
 import { JwtModule } from '@nestjs/jwt';
 import { PassportModule } from '@nestjs/passport';
 import { JwtStrategy } from './jwt.strategy';
+import { getJwtSecret } from './jwt-secret';
 
 @Module({
   imports: [
     PassportModule,
     JwtModule.register({
-      secret: process.env.JWT_SECRET || 'gradingsystemsupersecretkey2026!',
+      secret: getJwtSecret(),
       signOptions: { expiresIn: '1d' },
     }),
   ],

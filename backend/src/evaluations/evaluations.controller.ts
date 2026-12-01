@@ -1,5 +1,6 @@
 import { Controller, Post, Get, Put, Body, Param, UseGuards, Request } from '@nestjs/common';
 import { EvaluationsService } from './evaluations.service';
+import { AccessService } from '../common/access.service';
 import { OverrideEvaluationDto } from './dto/evaluation.dto';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
@@ -9,7 +10,7 @@ import { EventPattern, Payload } from '@nestjs/microservices';
 
 @Controller('evaluations')
 export class EvaluationsController {
-  constructor(private evaluationsService: EvaluationsService) {}
+  constructor(private evaluationsService: EvaluationsService, private access: AccessService) {}
 
   // RabbitMQ consumer for AI grading results
   @EventPattern('grading_result_event')
@@ -30,20 +31,23 @@ export class EvaluationsController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Get('submission/:submissionId')
   async getEvaluationBySubmission(@Param('submissionId') submissionId: string, @Request() req) {
+    if (req.user.role === Role.TEACHER) await this.access.assertSubmissionsOwner(req.user.id, [submissionId]);
     return this.evaluationsService.getEvaluationBySubmission(submissionId, req.user.id, req.user.role);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.TEACHER)
   @Put(':id/override')
-  async overrideEvaluation(@Param('id') id: string, @Body() dto: OverrideEvaluationDto) {
+  async overrideEvaluation(@Param('id') id: string, @Body() dto: OverrideEvaluationDto, @Request() req) {
+    await this.access.assertEvaluationOwner(req.user.id, id);
     return this.evaluationsService.overrideEvaluation(id, dto);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.TEACHER)
   @Post('submission/:submissionId/publish')
-  async publishEvaluation(@Param('submissionId') submissionId: string) {
+  async publishEvaluation(@Param('submissionId') submissionId: string, @Request() req) {
+    await this.access.assertSubmissionsOwner(req.user.id, [submissionId]);
     return this.evaluationsService.publishEvaluation(submissionId);
   }
 }

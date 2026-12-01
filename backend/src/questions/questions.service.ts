@@ -1,10 +1,47 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
-import { CreateQuestionDto } from './dto/question.dto';
+import { CreateQuestionDto, CheckRubricDto } from './dto/question.dto';
 
 @Injectable()
 export class QuestionsService {
   constructor(private prisma: PrismaService) {}
+
+  // URL endpoint soát barem trên Modal: MODAL_RUBRIC_CHECK_URL, hoặc suy ra từ MODAL_WORKER_URL
+  // (cùng app magr-ai-worker: ...-grade-submission... -> ...-check-rubric...)
+  private rubricCheckUrl(): string | null {
+    if (process.env.MODAL_RUBRIC_CHECK_URL) return process.env.MODAL_RUBRIC_CHECK_URL;
+    const worker = process.env.MODAL_WORKER_URL;
+    return worker && worker.includes('grade-submission') ? worker.replace('grade-submission', 'check-rubric') : null;
+  }
+
+  /**
+   * Nhờ AI soát barem (tính sai, công thức sai...) trước khi lưu câu hỏi.
+   * Chỉ trả về cảnh báo để giáo viên tự quyết, không sửa barem.
+   */
+  async checkRubric(dto: CheckRubricDto): Promise<{ issues: { step_index: number; message: string }[] }> {
+    const url = this.rubricCheckUrl();
+    if (!url) throw new ServiceUnavailableException('Chưa cấu hình dịch vụ soát barem');
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (process.env.WORKER_TOKEN) headers['X-Worker-Token'] = process.env.WORKER_TOKEN;
+    const res = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        problem_description: dto.content,
+        rubric_steps: [...dto.rubricSteps]
+          .sort((a, b) => a.stepIndex - b.stepIndex)
+          .map((s) => ({ step_index: s.stepIndex, latex_content: s.latexContent, max_score: s.maxScore })),
+      }),
+      signal: AbortSignal.timeout(90_000),
+    }).catch((err) => {
+      throw new ServiceUnavailableException(`Không kết nối được dịch vụ soát barem: ${err.message}`);
+    });
+    const out: any = await res.json().catch(() => null);
+    if (!res.ok || out?.status !== 'success') {
+      throw new ServiceUnavailableException(out?.error_message || `Dịch vụ soát barem lỗi (HTTP ${res.status})`);
+    }
+    return { issues: out.issues || [] };
+  }
 
   async create(dto: CreateQuestionDto) {
     // Check if exam exists

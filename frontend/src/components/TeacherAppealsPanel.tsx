@@ -103,8 +103,9 @@ export const TeacherAppealsPanel: React.FC<TeacherAppealsPanelProps> = ({ appeal
                     <em>Cả câu hỏi</em>
                   )}
                 </div>
-                <div style={{ whiteSpace: 'pre-wrap', padding: '10px 12px', borderRadius: '6px', backgroundColor: 'rgba(255,255,255,0.03)', border: '1px solid var(--border-color)', marginBottom: '12px' }}>
-                  {a.content}
+                <div style={{ padding: '10px 12px', borderRadius: '6px', backgroundColor: 'var(--surface-subtle)', border: '1px solid var(--border-color)', marginBottom: '12px' }}>
+                  {a.title && <div style={{ fontWeight: 700, fontSize: '15px', marginBottom: '6px' }}>{a.title}</div>}
+                  <div style={{ whiteSpace: 'pre-wrap', color: a.title ? 'var(--text-secondary)' : undefined }}>{a.content}</div>
                 </div>
 
                 <textarea

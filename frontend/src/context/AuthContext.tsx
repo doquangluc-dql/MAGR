@@ -48,6 +48,28 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setUser(null);
   };
 
+  // Xử lý lỗi chung cho mọi request:
+  // - 429: server giới hạn tốc độ -> thông báo dễ hiểu
+  // - 401 ở API cần đăng nhập: token hết hạn / mật khẩu đã đổi trên thiết bị khác -> đăng xuất
+  useEffect(() => {
+    const id = axios.interceptors.response.use(
+      (res) => res,
+      (err) => {
+        const status = err?.response?.status;
+        if (status === 429 && err.response.data) {
+          err.response.data.message = 'Bạn thao tác quá nhanh, vui lòng đợi một chút rồi thử lại.';
+        }
+        const url: string = err?.config?.url || '';
+        if (status === 401 && !url.startsWith('/auth/') && localStorage.getItem('token')) {
+          logout();
+          alert('Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.');
+        }
+        return Promise.reject(err);
+      },
+    );
+    return () => axios.interceptors.response.eject(id);
+  }, []);
+
   return (
     <AuthContext.Provider
       value={{

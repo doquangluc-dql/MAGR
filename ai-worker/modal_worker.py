@@ -2,7 +2,7 @@ import os
 import json
 import requests
 import modal
-from fastapi import Request
+from fastapi import Header, HTTPException
 from pydantic import BaseModel
 from typing import List, Dict, Any, Optional
 
@@ -36,6 +36,11 @@ class TranscribeTask(BaseModel):
     image_url: str
     bboxes: Optional[List[Dict[str, Any]]] = None  # box Unlimited-OCR có sẵn; thiếu thì worker tự gọi OCR
 
+# Payload soát barem (giáo viên bấm lưu câu hỏi)
+class RubricCheckTask(BaseModel):
+    problem_description: str
+    rubric_steps: List[Dict[str, Any]] = []  # [{step_index, latex_content, max_score}]
+
 # Cấu hình Secret để kéo biến môi trường từ file .env.production lên mây an toàn
 env_path = os.path.join(os.path.dirname(__file__), "..", ".env.production")
 try:
@@ -43,6 +48,12 @@ try:
     secrets_list = [my_secret]
 except Exception:
     secrets_list = []
+
+def check_worker_token(token: Optional[str]) -> None:
+    """Có cấu hình WORKER_TOKEN thì chỉ backend (gửi header X-Worker-Token đúng) mới gọi được endpoint."""
+    expected = os.getenv("WORKER_TOKEN")
+    if expected and token != expected:
+        raise HTTPException(status_code=401, detail="Unauthorized")
 
 DEFAULT_MODEL = "google/gemma-4-31b-it"
 
@@ -106,11 +117,12 @@ call_gemma = call_openrouter
 
 @app.function(image=worker_image, timeout=300, secrets=secrets_list)
 @modal.fastapi_endpoint(method="POST")
-def grade_submission(task: GradingTask) -> Dict[str, Any]:
+def grade_submission(task: GradingTask, x_worker_token: Optional[str] = Header(default=None)) -> Dict[str, Any]:
     """
     Webhook này sẽ được NestJS gọi khi giáo viên bấm "Chấm bài".
     Nó chạy Serverless (Scale = 0 khi rảnh).
     """
+    check_worker_token(x_worker_token)
     print(f"[Modal Worker] 📝 Đang nhận yêu cầu chấm bài cho submission: {task.submission_id}")
 
     try:
@@ -192,18 +204,23 @@ def grade_submission(task: GradingTask) -> Dict[str, Any]:
                     is_correct = raw_correct.strip().lower() == "true"
                 else:
                     is_correct = raw_correct is True
-                reasoning = matched_eval.get("reasoning", "")
+                # Gộp thành một đoạn liền (bỏ xuống dòng / khoảng trắng thừa)
+                reasoning = " ".join(str(matched_eval.get("reasoning", "")).split())
+                # Nghi barem sai / học sinh dùng cách giải hợp lệ khác -> báo giáo viên xem lại
+                rubric_issue = " ".join(str(matched_eval.get("rubric_issue", "") or "").split()) or None
                 is_marked_incorrect = not is_correct
                 if is_correct:
                     earned_score += max_score
             else:
                 is_marked_incorrect = True
-                reasoning = "Mô hình không trả về đánh giá cho bước này."
+                reasoning = "Hệ thống chưa đánh giá được ý này, giáo viên sẽ kiểm tra lại."
+                rubric_issue = None
 
             evaluated_steps.append({
                 "rubric_step_id": step_id,
                 "is_marked_incorrect": is_marked_incorrect,
-                "ai_reasoning": reasoning
+                "ai_reasoning": reasoning,
+                "rubric_issue": rubric_issue,
             })
 
         earned_score = round(earned_score, 2)
@@ -228,11 +245,12 @@ def grade_submission(task: GradingTask) -> Dict[str, Any]:
 
 @app.function(image=worker_image, timeout=300, secrets=secrets_list)
 @modal.fastapi_endpoint(method="POST")
-def transcribe_submission(task: TranscribeTask) -> Dict[str, Any]:
+def transcribe_submission(task: TranscribeTask, x_worker_token: Optional[str] = Header(default=None)) -> Dict[str, Any]:
     """
     Chép bài làm theo từng vùng box của Unlimited-OCR bằng Gemini (OPENROUTER_TRANSCRIBE_MODEL).
     Trả về regions [{box_id, bbox, type, latex, unclear}] để backend lưu và tái sử dụng.
     """
+    check_worker_token(x_worker_token)
     print(f"[Transcriber] 📝 Chép bài cho submission: {task.submission_id}")
     try:
         api_key = os.getenv("OPENROUTER_API_KEY") or os.getenv("API_KEY")
@@ -271,6 +289,69 @@ def transcribe_submission(task: TranscribeTask) -> Dict[str, Any]:
         print(f"[Transcriber] ❌ Lỗi chép bài {task.submission_id}: {e}")
         return {"status": "error", "submission_id": task.submission_id, "error_message": str(e)}
 
+RUBRIC_CHECK_PROMPT = """You are an experienced math teacher reviewing a grading rubric (barem) written by a colleague
+BEFORE it is used to grade students. The rubric is a list of expected solution steps.
+
+--- Problem ---
+{problem}
+
+--- Rubric steps ---
+{steps}
+
+Check each step for: wrong calculations or wrong results, wrong formulas, steps that do not follow from the problem,
+and missing conditions (e.g. domain conditions) that make the final answer wrong. Ignore style, notation and wording.
+Only report real mathematical problems you are confident about; if the rubric is correct, return an empty list.
+
+Return JSON only. For each issue: `step_index` (the step number, or 0 if it concerns the rubric as a whole) and `message`:
+ONE short sentence in VIETNAMESE explaining the problem and the correct value if known. Write math inline as $...$."""
+
+rubric_check_schema = {
+    "type": "object",
+    "properties": {
+        "issues": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {"step_index": {"type": "integer"}, "message": {"type": "string"}},
+                "required": ["step_index", "message"],
+                "additionalProperties": False,
+            },
+        }
+    },
+    "required": ["issues"],
+    "additionalProperties": False,
+}
+
+@app.function(image=worker_image, timeout=120, secrets=secrets_list)
+@modal.fastapi_endpoint(method="POST")
+def check_rubric(task: RubricCheckTask, x_worker_token: Optional[str] = Header(default=None)) -> Dict[str, Any]:
+    """
+    Soát barem trước khi dùng để chấm: phát hiện ý tính sai / công thức sai.
+    Chỉ cảnh báo cho giáo viên, không tự sửa barem.
+    """
+    check_worker_token(x_worker_token)
+    try:
+        api_key = os.getenv("OPENROUTER_API_KEY") or os.getenv("API_KEY")
+        if not api_key:
+            raise ValueError("Thiếu biến môi trường OPENROUTER_API_KEY trên server.")
+        steps = "\n".join(
+            f"Step {s.get('step_index', i + 1)} ({s.get('max_score', 0)} pts): {s.get('latex_content', '')}"
+            for i, s in enumerate(task.rubric_steps)
+        )
+        prompt = RUBRIC_CHECK_PROMPT.format(problem=task.problem_description or "(không có đề bài)", steps=steps or "(trống)")
+        model = os.getenv("OPENROUTER_MODEL", DEFAULT_MODEL)
+        result = call_openrouter(prompt, rubric_check_schema, api_key, model=model)
+        issues = [
+            {"step_index": int(it.get("step_index", 0) or 0), "message": " ".join(str(it.get("message", "")).split())}
+            for it in (result.get("issues") or [])
+            if str(it.get("message", "")).strip()
+        ]
+        print(f"[Rubric check] {len(issues)} vấn đề")
+        return {"status": "success", "issues": issues}
+    except Exception as e:
+        print(f"[Rubric check] ❌ {e}")
+        return {"status": "error", "error_message": str(e), "issues": []}
+
 @app.local_entrypoint()
 def main():
     print("Sẵn sàng deploy AI Worker. Hãy chạy lệnh:")
@@ -288,7 +369,7 @@ You are provided with:
 
 Task: Iterate through EACH step in the "Teacher Barem". For every teacher step, search the "Student Solution" to find if the student has fulfilled that specific step's requirement. Evaluate the student's work based on the "Problem Description" and the teacher's steps.
 
-1. Check Existence: If the student completely skipped the logic/calculation required by a specific teacher step, mark `is_correct: false` (Reason: "Step missing or skipped in student solution").
+1. Check Existence: If the student completely skipped the logic/calculation required by a specific teacher step, mark `is_correct: false` (Reason: "Bài làm thiếu bước này.").
 
 2. Check Correctness: If the student's solution contains work corresponding to the teacher step, verify if the content accurately satisfies the mathematical requirement. Apply the following rules STRICTLY:
 
@@ -307,6 +388,22 @@ Task: Iterate through EACH step in the "Teacher Barem". For every teacher step, 
       - Ensure the logic flows correctly according to the teacher's method.
       - Mark `is_correct: true` ONLY if logic, calculations, and rules A & B are satisfied.
 
+3. Teacher review flag `rubric_issue` (MANDATORY field, usually ""):
+   - Still decide `is_correct` strictly against the Teacher Barem as described above.
+   - BUT if (a) the teacher step itself looks mathematically wrong for this problem, or (b) the student reached a mathematically
+     correct result for this step by a different valid method or form that the barem does not anticipate, describe it briefly
+     in `rubric_issue` (in Vietnamese, one sentence) so the teacher can review it. Example: "Barem ghi $x_2=4$ nhưng nghiệm đúng
+     của phương trình là $x_2=3$; bài làm đúng về mặt toán học."
+   - Otherwise set `rubric_issue` to an empty string "". Never use it for ordinary student mistakes.
+   - Keep rubric problems OUT of `reasoning`: `reasoning` is shown to the student, so it must only describe the student's
+     own work (never say the barem is wrong there).
+
+4. Language and style of `reasoning` (MANDATORY):
+   - Write every `reasoning` in VIETNAMESE, addressed to the student, even if the problem or the solution is in English.
+   - Write it as ONE short paragraph of 1-3 sentences: no line breaks, no bullet points, no headings.
+   - Say concretely what is right or what is wrong (e.g. which value or which transformation is incorrect). Write math inline as $...$.
+   - Do not mention region labels such as [B1], [B2] in `reasoning`.
+
 Output ONLY a valid JSON object containing the `step_evaluations` array and nothing else.
 
 --- FEW-SHOT EXAMPLES (Study these carefully) ---
@@ -324,7 +421,8 @@ Example Output:
     {{
         "teacher_step_id": "T1",
         "is_correct": true,
-        "reasoning": "Correct. The student successfully added the functions and used 't' as a dummy variable instead of 'x'. This is mathematically equivalent in functional notation."
+        "reasoning": "Đúng. Bài làm cộng hai hàm số chính xác và dùng biến $t$ thay cho $x$, điều này hoàn toàn tương đương vì $t$ chỉ là biến hình thức.",
+        "rubric_issue": ""
     }}
   ]
 }}
@@ -343,12 +441,14 @@ Example Output:
     {{
         "teacher_step_id": "T1",
         "is_correct": false,
-        "reasoning": "Step missing. The student did not attempt to find the magnitude."
+        "reasoning": "Bài làm thiếu bước này: chưa tính độ dài của vectơ chỉ phương.",
+        "rubric_issue": ""
     }},
     {{
         "teacher_step_id": "T2",
         "is_correct": false,
-        "reasoning": "Incorrect concept. The student calculated 'direction ratios', but the problem and teacher step specifically required 'direction cosines'."
+        "reasoning": "Sai khái niệm: bài làm tính các tỉ số chỉ phương, trong khi đề bài yêu cầu tính các cosin chỉ phương.",
+        "rubric_issue": ""
     }}
   ]
 }}
@@ -366,7 +466,8 @@ Example Output:
     {{
         "teacher_step_id": "T1",
         "is_correct": false,
-        "reasoning": "Incorrect variable usage. The problem explicitly defined Triangle ABC, but the student arbitrarily changed it to Triangle PQR."
+        "reasoning": "Sai tên đối tượng: đề bài cho tam giác $ABC$ nhưng bài làm tự đổi thành tam giác $PQR$.",
+        "rubric_issue": ""
     }}
   ]
 }}
@@ -401,12 +502,16 @@ json_schema = {
                     },
                     "reasoning": {
                         "type": "string"
+                    },
+                    "rubric_issue": {
+                        "type": "string"
                     }
                 },
                 "required": [
                     "teacher_step_id",
                     "is_correct",
-                    "reasoning"
+                    "reasoning",
+                    "rubric_issue"
                 ],
                 "additionalProperties": False
             }

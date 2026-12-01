@@ -5,6 +5,13 @@ export const formatScore = (num: number) => {
   return str.includes('.') ? str : num.toFixed(1);
 };
 
+// Tổng điểm tối đa của câu. Học sinh chưa được công bố điểm không nhận barem (rubricSteps rỗng)
+// nên backend gửi kèm totalMaxScore.
+export const questionMaxScore = (q: any): number =>
+  typeof q?.totalMaxScore === 'number'
+    ? q.totalMaxScore
+    : (q?.rubricSteps || []).reduce((sum: number, s: any) => sum + (s.maxScore || 0), 0);
+
 // MSSV = phần trước @ của email (học sinh import từ CSV có email dạng <mssv>@gm.uit.edu.vn)
 export const getMssv = (email?: string) => (email ? email.split('@')[0] : '');
 
@@ -62,6 +69,10 @@ export const renderGradingStatus = (sub: any) => {
       return <span className="badge badge-info">{GRADING_STATE_LABEL.ungraded}</span>;
   }
 };
+
+// AI nghi barem sai / học sinh giải cách khác đúng ở ít nhất một ý -> giáo viên cần xem
+export const hasRubricIssue = (sub: any): boolean =>
+  !!sub?.evaluation?.stepEvaluations?.some((s: any) => s.rubricIssue);
 
 // Bài cần gửi AI chấm: đã nộp, có ảnh, chưa có kết quả hoặc lần trước chấm lỗi
 export const needsGrading = (sub: any): boolean => {

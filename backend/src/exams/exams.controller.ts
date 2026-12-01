@@ -1,5 +1,6 @@
 import { Controller, Post, Get, Put, Delete, Body, Param, UseGuards, Request } from '@nestjs/common';
 import { ExamsService } from './exams.service';
+import { AccessService } from '../common/access.service';
 import { CreateExamDto, EnrollStudentsDto, ImportStudentsDto } from './dto/exam.dto';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
@@ -9,7 +10,7 @@ import { Role } from '@prisma/client';
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Controller('exams')
 export class ExamsController {
-  constructor(private examsService: ExamsService) {}
+  constructor(private examsService: ExamsService, private access: AccessService) {}
 
   @Roles(Role.TEACHER)
   @Post()
@@ -29,19 +30,22 @@ export class ExamsController {
 
   @Roles(Role.TEACHER)
   @Post(':id/students')
-  async enrollStudents(@Param('id') id: string, @Body() dto: EnrollStudentsDto) {
+  async enrollStudents(@Param('id') id: string, @Body() dto: EnrollStudentsDto, @Request() req) {
+    await this.access.assertExamOwner(req.user.id, id);
     return this.examsService.enrollStudents(id, dto.studentIds, dto.email, dto.name, dto.isNewAccount);
   }
 
   @Roles(Role.TEACHER)
   @Post(':id/students/import')
-  async importStudents(@Param('id') id: string, @Body() dto: ImportStudentsDto) {
+  async importStudents(@Param('id') id: string, @Body() dto: ImportStudentsDto, @Request() req) {
+    await this.access.assertExamOwner(req.user.id, id);
     return this.examsService.importStudents(id, dto.students);
   }
 
   @Roles(Role.TEACHER)
   @Delete(':id/students/:studentId')
-  async removeStudent(@Param('id') id: string, @Param('studentId') studentId: string) {
+  async removeStudent(@Param('id') id: string, @Param('studentId') studentId: string, @Request() req) {
+    await this.access.assertExamOwner(req.user.id, id);
     return this.examsService.removeStudent(id, studentId);
   }
 

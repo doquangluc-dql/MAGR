@@ -92,11 +92,19 @@ export class ExamsService {
       if (!isEnrolled) {
         throw new BadRequestException('Not enrolled in this exam');
       }
-      // Học sinh chỉ thấy bài chép (Gemini) sau khi giáo viên công bố điểm
-      for (const q of exam.questions) {
+      // Học sinh chỉ thấy barem, kết quả chấm và bài chép SAU KHI giáo viên công bố điểm câu đó.
+      // Trước đó chỉ gửi tổng điểm tối đa, để không lộ đáp án / số ý của barem / điểm AI chưa duyệt.
+      for (const q of exam.questions as any[]) {
+        q.totalMaxScore = q.rubricSteps.reduce((sum: number, s: any) => sum + (s.maxScore || 0), 0);
+        const published = q.submissions.some((sub: any) => sub.isPublished);
+        if (!published) q.rubricSteps = [];
         for (const sub of q.submissions) {
           if (!sub.isPublished) {
             sub.transcript = null;
+            sub.evaluation = null;
+          } else if (sub.evaluation) {
+            // Cờ "nghi barem sai" chỉ dành cho giáo viên
+            for (const st of sub.evaluation.stepEvaluations as any[]) delete st.rubricIssue;
           }
         }
       }

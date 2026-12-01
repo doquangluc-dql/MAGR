@@ -48,6 +48,9 @@ model User {
   enrollments ExamStudent[]
   submissions Submission[]
   appeals     Appeal[]
+  // Đổi mật khẩu xong thì token đăng nhập phát hành trước mốc này bị từ chối
+  passwordChangedAt DateTime?
+  passwordResetCodes PasswordResetCode[]
 }
 
 model Exam {
@@ -129,6 +132,7 @@ model StepEvaluation {
   isMarkedIncorrect Boolean    // True if student made an error here
   aiReasoning       String     // Explanation from the grading worker
   teacherFeedback   String?    // Optional manual correction explanation
+  rubricIssue       String?    // AI nghi barem sai / học sinh giải cách khác đúng -> giáo viên cần xem (không hiện cho học sinh)
 }
 
 // Phản ánh (thắc mắc) của học sinh về kết quả chấm một câu hỏi / một ý chấm
@@ -141,9 +145,24 @@ model Appeal {
   rubricStepId String?      // null = phản ánh chung cho cả câu
   rubricStep   RubricStep?  @relation(fields: [rubricStepId], references: [id], onDelete: SetNull)
   stepLabel    String?      // Ảnh chụp nội dung ý chấm lúc gửi, giữ lại nếu barem bị sửa/xóa
+  title        String       @default("") // Tiêu đề ngắn để giáo viên nắm nhanh nội dung phản ánh
   content      String
   status       AppealStatus @default(OPEN)
   teacherReply String?
   createdAt    DateTime     @default(now())
   resolvedAt   DateTime?
+}
+
+// Mã OTP 6 số gửi qua email để xác minh khi đổi / quên mật khẩu
+model PasswordResetCode {
+  id        String    @id @default(uuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  codeHash  String    // chỉ lưu bản băm bcrypt, không lưu mã gốc
+  expiresAt DateTime
+  attempts  Int       @default(0)
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId, createdAt])
 }

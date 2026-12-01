@@ -26,7 +26,8 @@ def perform_ocr(image_url: str, custom_id: str = "submission") -> Optional[Dict[
 
     print(f"[OCR Client] 🚀 Đang gửi ảnh sang Modal OCR GPU: {image_url}")
     try:
-        response = requests.post(MODAL_OCR_URL, json=payload, timeout=180)
+        headers = {"X-Worker-Token": os.getenv("WORKER_TOKEN")} if os.getenv("WORKER_TOKEN") else {}
+        response = requests.post(MODAL_OCR_URL, json=payload, headers=headers, timeout=180)
         if response.status_code == 200:
             data = response.json()
             # Dịch vụ OCR trả HTTP 200 kèm {"status": "error"} khi xử lý ảnh lỗi

@@ -11,6 +11,7 @@ import {
   renderGradingStatus,
   isEvaluationError,
   getEvaluationErrorMessage,
+  hasRubricIssue,
 } from '../utils/submissionStatus';
 
 interface QuestionStudentTableProps {
@@ -243,14 +244,26 @@ export const QuestionStudentTable: React.FC<QuestionStudentTableProps> = ({
                       <span className="badge badge-error">Chưa nộp</span>
                     )}
                   </td>
-                  <td>{renderGradingStatus(r.sub)}</td>
+                  <td>
+                    <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
+                      {renderGradingStatus(r.sub)}
+                      {hasRubricIssue(r.sub) && (
+                        <span
+                          className="badge badge-warning"
+                          title="AI nghi barem có sai sót hoặc học sinh giải theo cách khác nhưng đúng. Mở bài để xem chi tiết."
+                        >
+                          ⚠ Cần xem
+                        </span>
+                      )}
+                    </div>
+                  </td>
                   <td>
                     {!r.submitted ? (
                       <span style={{ color: 'var(--text-muted)' }}>—</span>
                     ) : r.sub.transcriptStatus === 'PROCESSING' ? (
-                      <span className="badge badge-warning" style={{ backgroundColor: 'rgba(56,189,248,0.2)', color: '#38bdf8' }}>Đang chép...</span>
+                      <span className="badge badge-warning" style={{ backgroundColor: 'rgba(56,189,248,0.2)', color: 'var(--info-color)' }}>Đang chép...</span>
                     ) : getValidTranscript(r.sub) ? (
-                      <span className="badge badge-success" style={{ backgroundColor: 'rgba(52,211,153,0.2)', color: '#34d399' }}>Đã chép</span>
+                      <span className="badge badge-success" style={{ backgroundColor: 'rgba(52,211,153,0.2)', color: 'var(--success-color)' }}>Đã chép</span>
                     ) : r.sub.transcriptStatus === 'FAILED' && r.sub.transcript?.image_url === r.sub.imageUrl ? (
                       <span className="badge badge-error" title={r.sub.transcript?.error_message}>Lỗi chép bài</span>
                     ) : (

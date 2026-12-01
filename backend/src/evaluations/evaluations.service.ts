@@ -8,15 +8,12 @@ export class EvaluationsService {
   constructor(private prisma: PrismaService) {}
 
   // Kết thúc trạng thái "Đang chờ chấm" (GRADING) khi AI worker trả về kết quả hoặc lỗi.
-  // Bài đã công bố trước đó quay về GRADED, còn lại quay về SUBMITTED.
-  private async finishGrading(
-    tx: Prisma.TransactionClient,
-    submissionId: string,
-    isPublished: boolean,
-  ) {
+  // Kết quả AI mới luôn ở trạng thái "Chưa công bố" (kể cả bài đã công bố trước đó): giáo viên phải
+  // xem lại rồi công bố lại, tránh để học sinh thấy ngay điểm AI chưa được duyệt.
+  private async finishGrading(tx: Prisma.TransactionClient, submissionId: string) {
     await tx.submission.updateMany({
       where: { id: submissionId, status: SubmissionStatus.GRADING },
-      data: { status: isPublished ? SubmissionStatus.GRADED : SubmissionStatus.SUBMITTED },
+      data: { status: SubmissionStatus.SUBMITTED, isPublished: false },
     });
   }
 
@@ -27,6 +24,7 @@ export class EvaluationsService {
       rubric_step_id: string;
       is_marked_incorrect: boolean;
       ai_reasoning: string;
+      rubric_issue?: string | null;
     }>;
   }) {
     const submission = await this.prisma.submission.findUnique({
@@ -69,12 +67,13 @@ export class EvaluationsService {
               rubricStepId: step.rubric_step_id,
               isMarkedIncorrect: step.is_marked_incorrect,
               aiReasoning: step.ai_reasoning,
+              rubricIssue: step.rubric_issue || null,
             },
           }),
         ),
       );
 
-      await this.finishGrading(tx, submission.id, submission.isPublished);
+      await this.finishGrading(tx, submission.id);
 
       console.log(`Saved AI evaluation for submission ${data.submission_id}`);
       return evaluation;
@@ -139,7 +138,7 @@ export class EvaluationsService {
         );
       }
 
-      await this.finishGrading(tx, submissionId, submission.isPublished);
+      await this.finishGrading(tx, submissionId);
 
       console.log(`Saved AI evaluation error for submission ${submissionId}: ${errorMessage}`);
       return evaluation;
@@ -175,6 +174,10 @@ export class EvaluationsService {
       }
     }
 
+    // Cờ "nghi barem sai" chỉ dành cho giáo viên
+    if (role === Role.STUDENT && submission.evaluation) {
+      for (const st of submission.evaluation.stepEvaluations as any[]) delete st.rubricIssue;
+    }
     return submission.evaluation;
   }
 

@@ -1,29 +1,71 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import axios from 'axios';
 import { MathRenderer } from './MathRenderer';
 
 interface StudentAppealPanelProps {
   examId: string;
-  // selectedExam.questions (phía học sinh: submissions[0] là bài của chính học sinh)
-  questions: any[];
-  defaultQuestionId?: string;
+  // Câu đang xem (đã công bố điểm); submissions[0] là bài của chính học sinh
+  question: any;
 }
 
-// Học sinh phản ánh kết quả chấm: chọn câu hỏi, chọn ý chấm, mô tả vấn đề
-export const StudentAppealPanel: React.FC<StudentAppealPanelProps> = ({ examId, questions, defaultQuestionId }) => {
+// <select> không hiển thị được công thức: đổi LaTeX sang chữ thường dễ đọc (Δ, ∂, (a)/(b)...)
+const SYMBOLS: Record<string, string> = {
+  partial: '∂', Delta: 'Δ', delta: 'δ', alpha: 'α', beta: 'β', gamma: 'γ', sigma: 'σ', pi: 'π', lambda: 'λ',
+  theta: 'θ', mu: 'μ', infty: '∞', sqrt: '√', cdot: '·', times: '×', leq: '≤', geq: '≥', neq: '≠', pm: '±',
+  Rightarrow: '⇒', rightarrow: '→', to: '→', approx: '≈', log: 'log', ln: 'ln', sin: 'sin', cos: 'cos',
+};
+const plainMath = (latex: string) => {
+  let text = latex
+    .replace(/\$/g, '')
+    .replace(/\\(left|right|displaystyle|,|;|!|quad|qquad)/g, '')
+    .replace(/\\ /g, ' ')
+    .replace(/\\(hat|bar|vec|tilde|overline|text|mathrm|mathbf|operatorname)\{([^{}]*)\}/g, '$2');
+  // \frac lồng nhau: gỡ dần từ trong ra ngoài
+  for (let i = 0; i < 5 && /\\d?frac/.test(text); i++) {
+    text = text.replace(/\\d?frac\{([^{}]*)\}\{([^{}]*)\}/g, '($1)/($2)');
+  }
+  text = text
+    .replace(/\\([a-zA-Z]+)/g, (_, name: string) => SYMBOLS[name] ?? name)
+    .replace(/[{}]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return text.length > 60 ? text.slice(0, 60) + '…' : text;
+};
+
+// Học sinh phản ánh kết quả chấm của câu đang xem: chọn ý chấm, nhập tiêu đề và mô tả.
+// Chỉ được hiển thị khi câu đã công bố điểm (trước đó học sinh không nhận được barem).
+export const StudentAppealPanel: React.FC<StudentAppealPanelProps> = ({ examId, question }) => {
   const [myAppeals, setMyAppeals] = useState<any[]>([]);
-  const [questionId, setQuestionId] = useState('');
   const [stepId, setStepId] = useState('');
+  const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
   const [sending, setSending] = useState(false);
 
-  // Chỉ được phản ánh những câu đã công bố điểm
-  const publishedQuestions = useMemo(
-    () => questions.filter((q) => q.submissions?.[0]?.isPublished && q.submissions[0].evaluation),
-    [questions],
-  );
-  const questionLabel = (q: any) => q.name || `Câu ${questions.findIndex((x) => x.id === q.id) + 1}`;
-  const selectedQuestion = publishedQuestions.find((q) => q.id === questionId);
+  const submission = question?.submissions?.[0];
+  const submissionId = submission?.id;
+  const rubricSteps = [...(question?.rubricSteps || [])].sort((a: any, b: any) => a.stepIndex - b.stepIndex);
+  // Phản ánh của chính câu này
+  const appeals = myAppeals.filter((a) => a.submission?.id === submissionId);
+
+  // Ý chấm (rubricStepId, '' = cả câu) đã có phản ánh đang chờ giáo viên trả lời -> không gửi thêm được
+  const pendingKeys = new Set(appeals.filter((a) => a.status === 'OPEN').map((a) => a.rubricStepId || ''));
+  const PENDING_NOTE = ' — đang chờ giáo viên trả lời';
+  const allPending = pendingKeys.has('') && rubricSteps.every((s: any) => pendingKeys.has(s.id));
+
+  // Ý đang chọn đã có phản ánh chờ trả lời -> tự chuyển sang ý đầu tiên còn gửi được
+  const pendingSignature = [...pendingKeys].sort().join(',');
+  useEffect(() => {
+    if (!pendingKeys.has(stepId)) return;
+    const free = ['', ...rubricSteps.map((s: any) => s.id)].find((k) => !pendingKeys.has(k));
+    if (free !== undefined) setStepId(free);
+  }, [pendingSignature, submissionId, stepId]);
+
+  // Đổi sang câu khác thì làm mới form
+  useEffect(() => {
+    setStepId('');
+    setTitle('');
+    setContent('');
+  }, [question?.id]);
 
   const loadMine = async () => {
     try {
@@ -38,23 +80,18 @@ export const StudentAppealPanel: React.FC<StudentAppealPanelProps> = ({ examId, 
     loadMine();
   }, [examId]);
 
-  // Mặc định chọn câu đang xem (nếu đã công bố), không thì câu đầu tiên đã công bố
-  useEffect(() => {
-    const preferred = publishedQuestions.find((q) => q.id === defaultQuestionId) || publishedQuestions[0];
-    setQuestionId(preferred?.id || '');
-    setStepId('');
-  }, [defaultQuestionId, publishedQuestions]);
-
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedQuestion || !content.trim()) return;
+    if (!submissionId || !title.trim() || !content.trim()) return;
     setSending(true);
     try {
       await axios.post('/appeals', {
-        submissionId: selectedQuestion.submissions[0].id,
+        submissionId,
         rubricStepId: stepId || undefined,
+        title,
         content,
       });
+      setTitle('');
       setContent('');
       setStepId('');
       await loadMine();
@@ -66,46 +103,25 @@ export const StudentAppealPanel: React.FC<StudentAppealPanelProps> = ({ examId, 
     }
   };
 
-  const questionNameById = (id: string) => {
-    const q = questions.find((x) => x.id === id);
-    return q ? questionLabel(q) : 'Câu hỏi';
-  };
-
-  // Chưa có câu nào công bố điểm và chưa gửi phản ánh nào: không hiện khung (đỡ chiếm chỗ trên điện thoại)
-  if (publishedQuestions.length === 0 && myAppeals.length === 0) return null;
+  if (!submission?.isPublished || !submission.evaluation) return null;
 
   return (
     <div className="panel-card" style={{ marginTop: '24px', borderLeft: '4px solid #f59e0b' }}>
-      <h3 style={{ marginBottom: '6px' }}>Phản ánh kết quả chấm</h3>
-      <p style={{ fontSize: '13px', color: 'var(--text-muted)', marginBottom: '16px' }}>
-        Nếu bạn cho rằng một ý chấm chưa chính xác, hãy chọn câu hỏi, ý chấm và mô tả lại để giáo viên kiểm tra.
-      </p>
+      <h3 style={{ marginBottom: '16px' }}>Phản ánh kết quả chấm</h3>
 
-      {publishedQuestions.length === 0 ? (
-        <div style={{ color: 'var(--text-muted)', fontSize: '13px' }}>Chưa có câu hỏi nào được công bố điểm.</div>
-      ) : (
-        <form onSubmit={submit} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-          <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
-            <div className="form-group" style={{ flex: '1 1 200px', margin: 0 }}>
-              <label className="form-label">Câu hỏi</label>
-              <select className="form-input" value={questionId} onChange={(e) => { setQuestionId(e.target.value); setStepId(''); }}>
-                {publishedQuestions.map((q) => (
-                  <option key={q.id} value={q.id}>{questionLabel(q)}</option>
-                ))}
-              </select>
-            </div>
-            <div className="form-group" style={{ flex: '2 1 280px', margin: 0 }}>
+      <form onSubmit={submit} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+          <div>
+            <div className="form-group" style={{ margin: 0 }}>
               <label className="form-label">Ý chấm cần phản ánh</label>
               <select className="form-input" value={stepId} onChange={(e) => setStepId(e.target.value)}>
-                <option value="">Cả câu hỏi</option>
-                {[...(selectedQuestion?.rubricSteps || [])]
-                  .sort((a: any, b: any) => a.stepIndex - b.stepIndex)
-                  .map((s: any) => {
-                    const ev = selectedQuestion?.submissions?.[0]?.evaluation?.stepEvaluations?.find((x: any) => x.rubricStepId === s.id);
+                <option value="" disabled={pendingKeys.has('')}>Cả câu hỏi{pendingKeys.has('') ? PENDING_NOTE : ''}</option>
+                {rubricSteps.map((s: any) => {
+                    const ev = submission.evaluation?.stepEvaluations?.find((x: any) => x.rubricStepId === s.id);
                     const verdict = ev ? (ev.isMarkedIncorrect ? ' — bị chấm sai' : ' — được chấm đúng') : '';
                     return (
-                      <option key={s.id} value={s.id}>
-                        Ý {s.stepIndex} ({s.maxScore}đ): {s.latexContent.slice(0, 60)}{s.latexContent.length > 60 ? '…' : ''}{verdict}
+                      <option key={s.id} value={s.id} disabled={pendingKeys.has(s.id)}>
+                        Ý {s.stepIndex} ({s.maxScore}đ): {plainMath(s.latexContent)}
+                        {pendingKeys.has(s.id) ? PENDING_NOTE : verdict}
                       </option>
                     );
                   })}
@@ -113,12 +129,22 @@ export const StudentAppealPanel: React.FC<StudentAppealPanelProps> = ({ examId, 
             </div>
           </div>
           <div className="form-group" style={{ margin: 0 }}>
+            <label className="form-label">Tiêu đề phản ánh</label>
+            <input
+              className="form-input"
+              maxLength={120}
+              placeholder="Tiêu đề ngắn gọn cho phản ánh"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              required
+              style={{ marginBottom: '12px' }}
+            />
             <label className="form-label">Mô tả vấn đề</label>
             <textarea
               className="form-input"
               rows={4}
               maxLength={2000}
-              placeholder="Ví dụ: Ở ý 2 em đã biến đổi đúng, chỉ khác cách trình bày so với barem..."
+              placeholder="Mô tả vấn đề cần giải đáp"
               value={content}
               onChange={(e) => setContent(e.target.value)}
               required
@@ -126,30 +152,39 @@ export const StudentAppealPanel: React.FC<StudentAppealPanelProps> = ({ examId, 
             />
           </div>
           <div>
-            <button type="submit" className="btn btn-primary" disabled={sending || !content.trim()}>
+            {pendingKeys.has(stepId) && !allPending && (
+              <div style={{ fontSize: '13px', color: 'var(--warning-color)', marginBottom: '8px' }}>
+                Ý này đã có phản ánh đang chờ giáo viên trả lời, hãy chọn ý khác.
+              </div>
+            )}
+            {allPending && (
+              <div style={{ fontSize: '13px', color: 'var(--warning-color)', marginBottom: '8px' }}>
+                Tất cả các ý của câu này đều đang có phản ánh chờ giáo viên trả lời.
+              </div>
+            )}
+            <button type="submit" className="btn btn-primary" disabled={sending || !title.trim() || !content.trim() || pendingKeys.has(stepId)}>
               {sending ? 'Đang gửi...' : 'Gửi phản ánh'}
             </button>
           </div>
         </form>
-      )}
 
-      {myAppeals.length > 0 && (
+      {appeals.length > 0 && (
         <div style={{ marginTop: '24px' }}>
           <h4 style={{ marginBottom: '10px' }}>Phản ánh đã gửi</h4>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-            {myAppeals.map((a) => {
+            {appeals.map((a) => {
               const resolved = a.status === 'RESOLVED';
               return (
                 <div key={a.id} style={{ padding: '12px', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px', fontSize: '13px', marginBottom: '6px' }}>
                     <span>
-                      <strong>{questionNameById(a.submission?.questionId)}</strong>
-                      <span style={{ color: 'var(--text-muted)' }}> · {a.rubricStep ? `Ý ${a.rubricStep.stepIndex}` : a.stepLabel ? a.stepLabel.split(':')[0] : 'Cả câu hỏi'}</span>
+                      <strong>{a.rubricStep ? `Ý ${a.rubricStep.stepIndex}` : a.stepLabel ? a.stepLabel.split(':')[0] : 'Cả câu hỏi'}</strong>
                       <span style={{ color: 'var(--text-muted)' }}> · {new Date(a.createdAt).toLocaleString('vi-VN')}</span>
                     </span>
                     <span className={`badge ${resolved ? 'badge-success' : 'badge-warning'}`}>{resolved ? 'Đã giải quyết' : 'Đang chờ giáo viên'}</span>
                   </div>
-                  <div style={{ whiteSpace: 'pre-wrap', fontSize: '14px' }}>{a.content}</div>
+                  {a.title && <div style={{ fontWeight: 600, fontSize: '15px', marginBottom: '4px' }}>{a.title}</div>}
+                  <div style={{ whiteSpace: 'pre-wrap', fontSize: '14px', color: a.title ? 'var(--text-secondary)' : undefined }}>{a.content}</div>
                   {a.teacherReply && (
                     <div style={{ marginTop: '8px', paddingTop: '8px', borderTop: '1px solid var(--border-color)', color: 'var(--primary-color)', fontSize: '14px' }}>
                       <strong>Giáo viên trả lời:</strong> <MathRenderer math={a.teacherReply} />

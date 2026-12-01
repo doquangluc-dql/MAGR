@@ -28,7 +28,8 @@ import {
   Camera,
   ImagePlus,
   ChevronDown,
-  Check
+  Check,
+  KeyRound
 } from 'lucide-react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { MathRenderer } from './components/MathRenderer';
@@ -37,8 +38,10 @@ import { QuestionStudentTable } from './components/QuestionStudentTable';
 import { TranscriptPanel, getValidTranscript } from './components/TranscriptPanel';
 import { TeacherAppealsPanel } from './components/TeacherAppealsPanel';
 import { StudentAppealPanel } from './components/StudentAppealPanel';
-import { formatScore, isEvaluationError, getEvaluationErrorMessage, needsGrading } from './utils/submissionStatus';
+import { formatScore, isEvaluationError, getEvaluationErrorMessage, needsGrading, questionMaxScore } from './utils/submissionStatus';
 import { compressImage, formatBytes } from './utils/imageCompress';
+import { apiErrorMessage } from './utils/apiError';
+import { PasswordResetForm } from './components/PasswordResetForm';
 
 // Configure Axios defaults
 // Cấu hình URL gọi tới Backend (Render hoặc Localhost)
@@ -67,17 +70,48 @@ const DashboardContent: React.FC = () => {
     window.location.hash ? window.location.hash.replace('#', '') : 'home'
   );
   
-  const [isDarkMode, setIsDarkMode] = useState(true);
+  // Ghi nhớ giao diện sáng/tối giữa các lần tải trang
+  const [isDarkMode, setIsDarkMode] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('theme') !== 'light';
+    } catch {
+      return true;
+    }
+  });
+  useEffect(() => {
+    document.body.classList.toggle('light-theme', !isDarkMode);
+    try {
+      localStorage.setItem('theme', isDarkMode ? 'dark' : 'light');
+    } catch {
+      /* bỏ qua khi trình duyệt chặn localStorage */
+    }
+  }, [isDarkMode]);
   const [showSettings, setShowSettings] = useState(false);
+  const [showChangePassword, setShowChangePassword] = useState(false);
 
-  const toggleTheme = () => {
-    setIsDarkMode(!isDarkMode);
-    if (isDarkMode) {
-      document.body.classList.add('light-theme');
-    } else {
-      document.body.classList.remove('light-theme');
+  const toggleTheme = () => setIsDarkMode((d) => !d);
+
+  const handleLogout = () => {
+    if (window.confirm('Bạn có chắc chắn muốn đăng xuất không?')) {
+      logout();
     }
   };
+
+  const isTeacher = user?.role === 'TEACHER';
+  const userControls = (
+    <div className="user-controls">
+      <div className="user-chip" title={user?.email}>
+        <span className="user-name">{user?.name}</span>
+        <span className={`role-badge ${isTeacher ? 'role-teacher' : 'role-student'}`}>{isTeacher ? 'Giáo viên' : 'Sinh viên'}</span>
+      </div>
+      <button className="btn-icon" onClick={toggleTheme} title="Giao diện Sáng/Tối" aria-label="Giao diện Sáng/Tối">
+        {isDarkMode ? <Sun size={18} /> : <Moon size={18} />}
+      </button>
+      <button className="btn-icon btn-logout" onClick={handleLogout} title="Đăng xuất" aria-label="Đăng xuất">
+        <LogOut size={18} />
+      </button>
+    </div>
+  );
 
   // Điện thoại: chọn mục trong menu trượt xong thì tự đóng menu
   useEffect(() => {
@@ -157,6 +191,8 @@ const DashboardContent: React.FC = () => {
   const [examAppeals, setExamAppeals] = useState<any[]>([]);
   const [selectedForGrading, setSelectedForGrading] = useState<Set<string>>(new Set());
   const [hoveredBoxId, setHoveredBoxId] = useState<string | null>(null);
+  const [checkingRubric, setCheckingRubric] = useState(false);
+  const [rubricReview, setRubricReview] = useState<{ issues: { step_index: number; message: string }[]; resolve: (save: boolean) => void } | null>(null);
 
   const getSubmissionStatusInfo = (sub: any) => {
     if (!sub || sub.status === 'NOT_SUBMITTED') {
@@ -438,9 +474,32 @@ const DashboardContent: React.FC = () => {
     setRubricSteps(updated);
   };
 
+  /**
+   * Soát barem bằng AI trước khi lưu. Có nghi vấn -> hiện hộp thoại để giáo viên chọn sửa hoặc vẫn lưu.
+   * Dịch vụ soát lỗi / chưa cấu hình thì không chặn việc lưu.
+   */
+  const reviewRubricBeforeSave = async (content: string, steps: any[]): Promise<boolean> => {
+    setCheckingRubric(true);
+    try {
+      const res = await axios.post('/questions/check-rubric', {
+        content,
+        rubricSteps: steps.map((s: any) => ({ stepIndex: s.stepIndex, latexContent: s.latexContent, maxScore: Number(s.maxScore) })),
+      });
+      const issues = res.data?.issues || [];
+      if (issues.length === 0) return true;
+      return await new Promise<boolean>((resolve) => setRubricReview({ issues, resolve }));
+    } catch (err) {
+      console.warn('Không soát được barem, vẫn cho lưu', err);
+      return true;
+    } finally {
+      setCheckingRubric(false);
+    }
+  };
+
   const handleCreateQuestion = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedExam || !newQuestionContent) return;
+    if (!(await reviewRubricBeforeSave(newQuestionContent, rubricSteps))) return;
     try {
       await axios.post('/questions', {
         examId: selectedExam.id,
@@ -489,8 +548,10 @@ const DashboardContent: React.FC = () => {
     const chosen = submissions.filter((s: any) => selectedForGrading.has(s.id));
     if (chosen.length === 0) return;
     const regrade = chosen.filter((s: any) => s.evaluation && !isEvaluationError(s.evaluation)).length;
+    const republish = chosen.filter((s: any) => s.isPublished).length;
     const msg = `Gửi AI chấm ${chosen.length} bài đã chọn?` +
-      (regrade > 0 ? `\n\nLưu ý: ${regrade} bài đã có điểm sẽ bị chấm lại và ghi đè kết quả cũ (kể cả điểm giáo viên đã sửa).` : '');
+      (regrade > 0 ? `\n\nLưu ý: ${regrade} bài đã có điểm sẽ bị chấm lại và ghi đè kết quả cũ (kể cả điểm giáo viên đã sửa).` : '') +
+      (republish > 0 ? `\n${republish} bài đã công bố sẽ chuyển về "Chưa công bố" cho tới khi bạn công bố lại.` : '');
     if (!window.confirm(msg)) return;
 
     try {
@@ -565,6 +626,7 @@ const DashboardContent: React.FC = () => {
   const handleUpdateQuestion = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingQuestion || !selectedExam) return;
+    if (!(await reviewRubricBeforeSave(editingQuestion.content, editingQuestion.rubricSteps || []))) return;
     try {
       await axios.put(`/questions/${editingQuestion.id}`, {
         examId: selectedExam.id,
@@ -629,6 +691,13 @@ const DashboardContent: React.FC = () => {
   };
 
   const handleTriggerAiGrading = async (submissionId: string) => {
+    if (
+      selectedSubmission?.id === submissionId &&
+      selectedSubmission.isPublished &&
+      !window.confirm('Bài này đã công bố điểm. Chấm lại sẽ ghi đè kết quả cũ và chuyển bài về "Chưa công bố" cho tới khi bạn công bố lại. Tiếp tục?')
+    ) {
+      return;
+    }
     try {
       await axios.post('/submissions/trigger-grading', { submissionIds: [submissionId] });
       alert('Đã gửi yêu cầu AI chấm bài! Hệ thống đang xử lý và sẽ tự động cập nhật kết quả trong giây lát.');
@@ -761,11 +830,60 @@ const DashboardContent: React.FC = () => {
           <Menu size={20} />
         </button>
         <div className="logo-text">MAGR</div>
-        <button className="btn-icon" onClick={toggleTheme} aria-label="Giao diện Sáng/Tối">
-          {isDarkMode ? <Sun size={18} /> : <Moon size={18} />}
-        </button>
+        {userControls}
       </div>
       {mobileNavOpen && <div className="sidebar-backdrop" onClick={() => setMobileNavOpen(false)} />}
+
+      {/* Soát barem: AI nghi barem có lỗi trước khi lưu */}
+      {rubricReview && (
+        <div style={{ position: 'fixed', inset: 0, zIndex: 1000, backgroundColor: 'rgba(0,0,0,0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px' }}>
+          <div className="panel-card" style={{ width: 'min(560px, 100%)', backgroundColor: 'var(--bg-card)', borderLeft: '4px solid var(--warning-color)' }}>
+            <h3 style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
+              <AlertTriangle size={20} style={{ color: 'var(--warning-color)' }} /> Barem có thể có sai sót
+            </h3>
+            <p style={{ fontSize: '13px', color: 'var(--text-secondary)', marginBottom: '14px' }}>
+              AI soát barem và phát hiện các điểm sau. Hệ thống chấm bám theo barem, nên lỗi trong barem sẽ làm học sinh làm đúng bị chấm sai.
+            </p>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '18px', maxHeight: '50vh', overflowY: 'auto' }}>
+              {rubricReview.issues.map((it, i) => (
+                <div key={i} style={{ padding: '10px 12px', borderRadius: '6px', backgroundColor: 'var(--warning-bg)', fontSize: '14px' }}>
+                  <strong>{it.step_index > 0 ? `Ý ${it.step_index}: ` : 'Toàn barem: '}</strong>
+                  <MathRenderer math={it.message} />
+                </div>
+              ))}
+            </div>
+            <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+              <button className="btn btn-primary" style={{ flex: 1 }} onClick={() => { rubricReview.resolve(false); setRubricReview(null); }}>
+                Quay lại sửa barem
+              </button>
+              <button className="btn btn-secondary" style={{ flex: 1 }} onClick={() => { rubricReview.resolve(true); setRubricReview(null); }}>
+                Barem đúng, vẫn lưu
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Đổi mật khẩu: xác minh bằng mã gửi về email đăng nhập */}
+      {showChangePassword && user && (
+        <div
+          style={{ position: 'fixed', inset: 0, zIndex: 1000, backgroundColor: 'rgba(0,0,0,0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px' }}
+          onClick={() => setShowChangePassword(false)}
+        >
+          <div className="panel-card" style={{ width: 'min(440px, 100%)', backgroundColor: 'var(--bg-card)' }} onClick={(e) => e.stopPropagation()}>
+            <h3 style={{ marginBottom: '16px' }}>Đổi mật khẩu</h3>
+            <PasswordResetForm
+              fixedEmail={user.email}
+              onCancel={() => setShowChangePassword(false)}
+              onDone={(msg) => {
+                setShowChangePassword(false);
+                alert(msg);
+                logout(); // mọi phiên cũ đã bị vô hiệu hóa, đăng nhập lại bằng mật khẩu mới
+              }}
+            />
+          </div>
+        </div>
+      )}
 
       {/* Sidebar */}
       <div className={`sidebar ${sidebarCollapsed ? 'collapsed' : ''} ${mobileNavOpen ? 'mobile-open' : ''}`}>
@@ -837,17 +955,9 @@ const DashboardContent: React.FC = () => {
           
           {showSettings && (
             <div style={{ position: 'absolute', bottom: '60px', left: '16px', right: '16px', backgroundColor: 'var(--bg-card)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '8px', zIndex: 10 }}>
-              <div 
-                className="menu-item" 
-                onClick={() => {
-                  if (window.confirm('Bạn có chắc chắn muốn đăng xuất không?')) {
-                    logout();
-                  }
-                }} 
-                style={{ color: '#ef4444', marginBottom: 0 }}
-              >
-                <LogOut size={18} />
-                <span className="menu-item-text">Đăng xuất</span>
+              <div className="menu-item" style={{ marginBottom: 0 }} onClick={() => { setShowSettings(false); setShowChangePassword(true); }}>
+                <KeyRound size={18} />
+                <span className="menu-item-text">Đổi mật khẩu</span>
               </div>
             </div>
           )}
@@ -879,36 +989,25 @@ const DashboardContent: React.FC = () => {
             </span>
           </div>
           </div>
-          <button className="btn-icon" onClick={toggleTheme} title="Giao diện Sáng/Tối">
-            {isDarkMode ? <Sun size={18} /> : <Moon size={18} />}
-          </button>
+          {userControls}
         </div>
 
         {/* TAB 1: HOME */}
         {activeTab === 'home' && (
           <div>
-            <div className="page-header">
-              <h1 className="page-title">Xin chào, {user?.name}!</h1>
-              <p className="page-subtitle">Hệ thống chấm điểm toán tự luận dựa trên barem điểm</p>
-            </div>
-
-            {user?.role === 'TEACHER' && (
-              <div style={{ marginBottom: '24px' }}>
-                <button className="btn btn-primary" onClick={() => { setActiveTab('create-exam'); setNewExamTitle(''); }}>
-                  + Tạo kỳ thi mới
-                </button>
-              </div>
-            )}
-
             <h3>Danh sách kỳ thi</h3>
+            {user?.role === 'TEACHER' && (
+              <button className="btn btn-primary" style={{ marginTop: '16px' }} onClick={() => { setActiveTab('create-exam'); setNewExamTitle(''); }}>
+                + Tạo kỳ thi mới
+              </button>
+            )}
             <div className="table-container" style={{ marginTop: '16px' }}>
               <table className="app-table">
                 <thead>
                   <tr>
                     <th className="hide-mobile">STT</th>
-                    <th>Thông tin kỳ thi</th>
-                    <th>Số câu hỏi</th>
-                    <th>{user?.role === 'TEACHER' ? 'Số học sinh' : 'Số bài đã nộp'}</th>
+                    <th>Tên kỳ thi</th>
+                    {user?.role !== 'TEACHER' && <th>Số bài đã nộp</th>}
                   </tr>
                 </thead>
                 <tbody>
@@ -923,14 +1022,13 @@ const DashboardContent: React.FC = () => {
                             <div className="hide-mobile" style={{ fontSize: '11px', color: 'var(--text-muted)', fontFamily: 'monospace', marginTop: '2px' }}>ID: {ex.id}</div>
                           )}
                         </td>
-                        <td>{ex.questions?.length || 0}</td>
-                        <td>{user?.role === 'TEACHER' ? (ex.students?.length || 0) : `${submittedCount}/${ex.questions?.length || 0}`}</td>
+                        {user?.role !== 'TEACHER' && <td>{`${submittedCount}/${ex.questions?.length || 0}`}</td>}
                       </tr>
                     );
                   })}
                   {exams.length === 0 && (
                     <tr>
-                      <td colSpan={4} style={{ textAlign: 'center', color: 'var(--text-muted)' }}>
+                      <td colSpan={user?.role === 'TEACHER' ? 2 : 3} style={{ textAlign: 'center', color: 'var(--text-muted)' }}>
                         Không có kỳ thi nào hoạt động.
                       </td>
                     </tr>
@@ -1398,20 +1496,14 @@ const DashboardContent: React.FC = () => {
                 {/* Stat cards summary */}
                 <div className="stat-card" style={{ display: 'flex', gap: '32px', flexWrap: 'wrap', marginBottom: '24px' }}>
                   <div>
-                    <div className="stat-label">Tổng số câu hỏi</div>
-                    <div className="stat-value" style={{ color: 'var(--primary-color)', fontSize: '24px', fontWeight: 'bold' }}>
-                      {selectedExam.questions?.length || 0}
-                    </div>
-                  </div>
-                  <div>
                     <div className="stat-label">Tiến độ nộp bài</div>
-                    <div className="stat-value" style={{ color: '#38bdf8', fontSize: '24px', fontWeight: 'bold' }}>
+                    <div className="stat-value" style={{ color: 'var(--info-color)', fontSize: '24px', fontWeight: 'bold' }}>
                       {selectedExam.questions?.filter((q: any) => q.submissions?.[0] && q.submissions[0].status !== 'NOT_SUBMITTED').length || 0} / {selectedExam.questions?.length || 0}
                     </div>
                   </div>
                   <div>
                     <div className="stat-label">Tổng điểm đạt được</div>
-                    <div className="stat-value" style={{ color: '#10b981', fontSize: '24px', fontWeight: 'bold' }}>
+                    <div className="stat-value" style={{ color: 'var(--success-color)', fontSize: '24px', fontWeight: 'bold' }}>
                       {formatScore(
                         selectedExam.questions?.reduce((sum: number, q: any) => {
                           const sub = q.submissions?.[0];
@@ -1419,7 +1511,7 @@ const DashboardContent: React.FC = () => {
                         }, 0) || 0
                       )}đ / {formatScore(
                         selectedExam.questions?.reduce((sum: number, q: any) => {
-                          return sum + (q.rubricSteps?.reduce((stepSum: number, s: any) => stepSum + (s.maxScore || 0), 0) || 0);
+                          return sum + questionMaxScore(q);
                         }, 0) || 0
                       )}đ
                     </div>
@@ -1449,7 +1541,7 @@ const DashboardContent: React.FC = () => {
                       <tbody>
                         {selectedExam.questions?.map((q: any, idx: number) => {
                           const sub = q.submissions?.[0];
-                          const maxQScore = q.rubricSteps?.reduce((acc: number, step: any) => acc + (step.maxScore || 0), 0) || 0;
+                          const maxQScore = questionMaxScore(q);
                           const statusInfo = getSubmissionStatusInfo(sub);
                           const isSubmitted = sub && sub.status !== 'NOT_SUBMITTED';
 
@@ -1470,12 +1562,21 @@ const DashboardContent: React.FC = () => {
                               </td>
                               <td style={{ textAlign: 'center', fontWeight: '600' }}>
                                 {sub?.status === 'GRADED' || (sub?.isPublished && sub?.evaluation) ? (
-                                  <span style={{ color: '#10b981' }}>
-                                    {formatScore(sub.evaluation?.totalScore || 0)} / {formatScore(maxQScore)} đ
-                                  </span>
+                                  (() => {
+                                    // Đủ điểm: xanh; được một phần: vàng; 0 điểm: xám
+                                    const score = sub.evaluation?.totalScore || 0;
+                                    const color = score >= maxQScore && maxQScore > 0
+                                      ? 'var(--success-color)'
+                                      : score > 0 ? 'var(--warning-color)' : 'var(--text-muted)';
+                                    return (
+                                      <span style={{ color }}>
+                                        {formatScore(score)} / {formatScore(maxQScore)}
+                                      </span>
+                                    );
+                                  })()
                                 ) : (
                                   <span style={{ color: 'var(--text-muted)' }}>
-                                    - / {formatScore(maxQScore)} đ
+                                    - / {formatScore(maxQScore)}
                                   </span>
                                 )}
                               </td>
@@ -1568,7 +1669,7 @@ const DashboardContent: React.FC = () => {
                 {(() => {
                   const q = selectedQuestionForStudent;
                   const sub = q.submissions?.[0];
-                  const maxQScore = q.rubricSteps?.reduce((acc: number, step: any) => acc + (step.maxScore || 0), 0) || 0;
+                  const maxQScore = questionMaxScore(q);
                   const statusInfo = getSubmissionStatusInfo(sub);
                   const qIdx = selectedExam.questions.findIndex((x: any) => x.id === q.id);
 
@@ -1584,12 +1685,14 @@ const DashboardContent: React.FC = () => {
                           </div>
                         </div>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                          <span className={statusInfo.className} style={{ fontSize: '13px', padding: '6px 14px' }}>
-                            {statusInfo.label}
-                          </span>
-                          {sub?.status === 'GRADED' && (
-                            <span className="badge badge-success" style={{ fontSize: '13px', padding: '6px 14px' }}>
-                              Đạt: {formatScore(sub.evaluation?.totalScore || 0)}đ
+                          {/* Đã có điểm công bố: chỉ hiện điểm; chưa có thì hiện trạng thái nộp bài */}
+                          {sub?.isPublished && sub?.evaluation ? (
+                            <span className="badge badge-success" style={{ fontSize: '15px', padding: '6px 16px' }}>
+                              {formatScore(sub.evaluation.totalScore || 0)}đ
+                            </span>
+                          ) : (
+                            <span className={statusInfo.className} style={{ fontSize: '13px', padding: '6px 14px' }}>
+                              {statusInfo.label}
                             </span>
                           )}
                         </div>
@@ -1600,14 +1703,14 @@ const DashboardContent: React.FC = () => {
                         <div className="form-label" style={{ marginBottom: '8px', fontSize: '14px', fontWeight: 600 }}>
                           Đề bài:
                         </div>
-                        <div className="step-math" style={{ padding: '16px', borderRadius: '8px', backgroundColor: 'rgba(255,255,255,0.02)' }}>
+                        <div className="step-math" style={{ padding: '16px', borderRadius: '8px', backgroundColor: 'var(--surface-subtle)' }}>
                           <MathRenderer math={q.content} />
                         </div>
                       </div>
 
                       {/* Submit Section or Submitted View */}
                       {(!sub || sub.status === 'NOT_SUBMITTED') ? (
-                        <div style={{ backgroundColor: 'rgba(255,255,255,0.01)', border: '2px dashed var(--border-color)', borderRadius: '12px', padding: '24px 16px', textAlign: 'center' }}>
+                        <div style={{ backgroundColor: 'var(--surface-subtle)', border: '2px dashed var(--border-color)', borderRadius: '12px', padding: '24px 16px', textAlign: 'center' }}>
                           <Upload size={36} style={{ color: 'var(--primary-color)', marginBottom: '12px' }} />
                           <h4 style={{ marginBottom: '8px' }}>Tải ảnh bài làm tự luận của bạn cho câu hỏi này</h4>
                           <p style={{ color: 'var(--text-secondary)', fontSize: '13px', marginBottom: '20px' }}>
@@ -1671,7 +1774,6 @@ const DashboardContent: React.FC = () => {
                           <div style={{ display: 'flex', gap: '24px', alignItems: 'start', flexWrap: 'wrap' }}>
                             <div style={{ flex: 1, minWidth: 'min(320px, 100%)' }}>
                               <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
-                                <div className="form-label" style={{ margin: 0, fontWeight: 600 }}>Bài làm đã nộp:</div>
                                 {sub.submittedAt && (
                                   <div style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
                                     Thời gian nộp: {new Date(sub.submittedAt).toLocaleString('vi-VN')}
@@ -1687,14 +1789,14 @@ const DashboardContent: React.FC = () => {
                                   className="btn btn-secondary"
                                   style={{ display: 'inline-flex', alignItems: 'center', textDecoration: 'none', fontSize: '12px', padding: '6px 12px', gap: '6px' }}
                                 >
-                                  <Eye size={14} /> Xem ảnh gốc (Tab mới)
+                                  <Eye size={14} /> Xem ảnh gốc
                                 </a>
                                 <button
                                   className="btn btn-secondary"
                                   style={{ backgroundColor: '#ef4444', color: 'white', border: 'none', fontSize: '12px', padding: '6px 12px', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
                                   onClick={() => handleDeleteSubmission(sub.id)}
                                 >
-                                  <Trash size={14} /> Gỡ bài làm để nộp lại
+                                  <Trash size={14} /> Gỡ bài làm
                                 </button>
                               </div>
 
@@ -1711,21 +1813,31 @@ const DashboardContent: React.FC = () => {
                             {sub.isPublished && sub.evaluation && (
                               <div style={{ flex: 1.2, minWidth: 'min(320px, 100%)' }}>
                                 <h4 style={{ marginBottom: '14px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                  <CheckCircle size={18} style={{ color: '#10b981' }} />
-                                  Phân tích kết quả chấm điểm từng bước:
+                                  <CheckCircle size={18} style={{ color: 'var(--success-color)' }} />
+                                  Kết quả chấm chi tiết
                                 </h4>
                                 <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                                  {sub.evaluation.stepEvaluations?.map((step: any, sIdx: number) => (
+                                  {[...(sub.evaluation.stepEvaluations || [])]
+                                    .map((step: any) => ({ step, rubric: q.rubricSteps?.find((r: any) => r.id === step.rubricStepId) }))
+                                    .sort((a: any, b: any) => (a.rubric?.stepIndex ?? 999) - (b.rubric?.stepIndex ?? 999))
+                                    .map(({ step, rubric }: any, sIdx: number) => (
                                     <div key={step.id} className={`step-item ${step.isMarkedIncorrect ? 'incorrect' : 'correct'}`}>
                                       <div className="step-header">
-                                        <span className="step-title">Bước {sIdx + 1}</span>
+                                        <span className="step-title">
+                                          Ý {rubric?.stepIndex ?? sIdx + 1}
+                                          {rubric && <span style={{ fontWeight: 400, color: 'var(--text-muted)', fontSize: '13px' }}> ({formatScore(rubric.maxScore)}đ)</span>}
+                                        </span>
                                         <span className={`badge ${step.isMarkedIncorrect ? 'badge-error' : 'badge-success'}`}>
                                           {step.isMarkedIncorrect ? 'Sai sót logic' : 'Chính xác'}
                                         </span>
                                       </div>
+                                      {rubric?.latexContent && (
+                                        <div className="step-math" style={{ marginBottom: '8px' }}>
+                                          <MathRenderer math={rubric.latexContent} />
+                                        </div>
+                                      )}
                                       <div className="step-reasoning">
-                                        <div style={{ fontWeight: 'bold', marginBottom: '4px' }}>AI Nhận xét:</div>
-                                        <div>{step.aiReasoning}</div>
+                                        <div><MathRenderer math={(step.aiReasoning || '').replace(/\s*\n+\s*/g, ' ')} /></div>
                                         {step.teacherFeedback && (
                                           <div style={{ marginTop: '8px', borderTop: '1px solid var(--border-color)', paddingTop: '6px', color: 'var(--primary-color)' }}>
                                             <strong>Phản hồi từ Giáo viên:</strong> {step.teacherFeedback}
@@ -1743,12 +1855,10 @@ const DashboardContent: React.FC = () => {
                     </div>
                   );
                 })()}
-                {/* Phản ánh kết quả chấm (chọn câu hỏi, ý chấm, mô tả) */}
-                <StudentAppealPanel
-                  examId={selectedExam.id}
-                  questions={selectedExam.questions || []}
-                  defaultQuestionId={selectedQuestionForStudent?.id}
-                />
+                {/* Phản ánh kết quả chấm: chỉ mở khi câu đang xem đã được công bố điểm */}
+                {selectedQuestionForStudent.submissions?.[0]?.isPublished && selectedQuestionForStudent.submissions[0].evaluation && (
+                  <StudentAppealPanel examId={selectedExam.id} question={selectedQuestionForStudent} />
+                )}
               </div>
             )}
           </div>
@@ -1833,7 +1943,7 @@ const DashboardContent: React.FC = () => {
 
             <div className="grading-split">
               {/* Left Column: Image viewer with OCR BBox Overlay */}
-              <div className="image-panel" style={{ height: 'auto', minHeight: 'unset', alignItems: 'stretch' }}>
+              <div className="image-panel" style={{ height: '100%', minHeight: 'unset', alignItems: 'stretch', justifyContent: 'flex-start', flexDirection: 'column', overflowY: 'auto' }}>
                 <ImageViewerWithBbox
                   imageUrl={selectedSubmission.imageUrl}
                   bboxes={selectedSubmission.ocrBboxes}
@@ -1892,7 +2002,7 @@ const DashboardContent: React.FC = () => {
                   )}
 
                   {!selectedSubmission.evaluation ? (
-                    <div style={{ padding: '24px', backgroundColor: 'rgba(255,255,255,0.01)', border: '1px dashed var(--border-color)', borderRadius: '8px', textAlign: 'center', color: 'var(--text-secondary)' }}>
+                    <div style={{ padding: '24px', backgroundColor: 'var(--surface-subtle)', border: '1px dashed var(--border-color)', borderRadius: '8px', textAlign: 'center', color: 'var(--text-secondary)' }}>
                       <AlertTriangle size={32} style={{ marginBottom: '12px' }} />
                       <div>Bài làm này chưa được chạy chấm điểm. Vui lòng bấm nút 'Chạy AI Chấm bài' phía trên để kích hoạt chấm bài.</div>
                     </div>
@@ -1946,8 +2056,21 @@ const DashboardContent: React.FC = () => {
                               Barem max: +{formatScore(step.rubricStep?.maxScore || 0)}đ
                             </div>
 
+                            {step.rubricIssue && (
+                              <div style={{ display: 'flex', gap: '8px', alignItems: 'flex-start', padding: '10px 12px', marginBottom: '10px', borderRadius: '6px', backgroundColor: 'var(--warning-bg)', border: '1px solid var(--warning-color)', fontSize: '13px' }}>
+                                <AlertTriangle size={16} style={{ color: 'var(--warning-color)', flexShrink: 0, marginTop: '2px' }} />
+                                <div>
+                                  <strong style={{ color: 'var(--warning-color)' }}>Cần giáo viên xem lại: </strong>
+                                  <MathRenderer math={step.rubricIssue} />
+                                  <div style={{ color: 'var(--text-muted)', marginTop: '4px' }}>
+                                    AI vẫn chấm theo barem. Nếu barem sai hoặc cách giải của học sinh hợp lệ, hãy sửa điểm bên dưới hoặc sửa barem rồi chấm lại.
+                                  </div>
+                                </div>
+                              </div>
+                            )}
+
                             <div className="step-reasoning" style={{ marginBottom: '12px' }}>
-                              <strong>AI Reasoning:</strong> {step.aiReasoning}
+                              <strong>AI Reasoning:</strong> <MathRenderer math={step.aiReasoning || ''} />
                             </div>
 
                             <div className="form-group">
@@ -2063,7 +2186,7 @@ const DashboardContent: React.FC = () => {
                   </div>
                   <div>
                     <label className="form-label">Xem trước đề bài (LaTeX Live Preview)</label>
-                    <div style={{ padding: '16px', backgroundColor: 'rgba(255, 255, 255, 0.02)', border: '1px solid var(--border-color)', borderRadius: 'var(--border-radius-md)', minHeight: '150px', overflowY: 'auto' }}>
+                    <div style={{ padding: '16px', backgroundColor: 'var(--surface-subtle)', border: '1px solid var(--border-color)', borderRadius: 'var(--border-radius-md)', minHeight: '150px', overflowY: 'auto' }}>
                       <MathRenderer math={newQuestionContent || 'Đề bài trống...'} />
                     </div>
                   </div>
@@ -2084,7 +2207,7 @@ const DashboardContent: React.FC = () => {
                   </div>
 
                   {rubricSteps.map((step, idx) => (
-                    <div key={idx} style={{ padding: '16px', border: '1px solid var(--border-color)', borderRadius: '8px', marginBottom: '16px', backgroundColor: 'rgba(255,255,255,0.01)' }}>
+                    <div key={idx} style={{ padding: '16px', border: '1px solid var(--border-color)', borderRadius: '8px', marginBottom: '16px', backgroundColor: 'var(--surface-subtle)' }}>
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
                         <span style={{ fontWeight: 'bold' }}>Bước {step.stepIndex}</span>
                         <div style={{ display: 'flex', gap: '12px', alignItems: 'center' }}>
@@ -2143,8 +2266,8 @@ const DashboardContent: React.FC = () => {
                 </div>
 
                 <div style={{ display: 'flex', gap: '16px' }}>
-                  <button type="submit" className="btn btn-primary" style={{ flex: 1 }}>
-                    Tạo câu hỏi & Barem điểm
+                  <button type="submit" className="btn btn-primary" style={{ flex: 1 }} disabled={checkingRubric}>
+                    {checkingRubric ? 'Đang soát barem...' : 'Tạo câu hỏi & Barem điểm'}
                   </button>
                   <button type="button" className="btn btn-secondary" onClick={() => { setActiveTab('exams'); }} style={{ flex: 1 }}>
                     Quay lại
@@ -2192,7 +2315,7 @@ const DashboardContent: React.FC = () => {
                   </div>
                   <div>
                     <label className="form-label">Xem trước đề bài (LaTeX Live Preview)</label>
-                    <div style={{ padding: '16px', backgroundColor: 'rgba(255, 255, 255, 0.02)', border: '1px solid var(--border-color)', borderRadius: 'var(--border-radius-md)', minHeight: '150px', overflowY: 'auto' }}>
+                    <div style={{ padding: '16px', backgroundColor: 'var(--surface-subtle)', border: '1px solid var(--border-color)', borderRadius: 'var(--border-radius-md)', minHeight: '150px', overflowY: 'auto' }}>
                       <MathRenderer math={editingQuestion.content || 'Đề bài trống...'} />
                     </div>
                   </div>
@@ -2222,7 +2345,7 @@ const DashboardContent: React.FC = () => {
                   </div>
 
                   {editingQuestion.rubricSteps?.map((step: any, idx: number) => (
-                    <div key={idx} style={{ padding: '16px', border: '1px solid var(--border-color)', borderRadius: '8px', marginBottom: '16px', backgroundColor: 'rgba(255,255,255,0.01)' }}>
+                    <div key={idx} style={{ padding: '16px', border: '1px solid var(--border-color)', borderRadius: '8px', marginBottom: '16px', backgroundColor: 'var(--surface-subtle)' }}>
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
                         <span style={{ fontWeight: 'bold' }}>Bước {step.stepIndex}</span>
                         <div style={{ display: 'flex', gap: '12px', alignItems: 'center' }}>
@@ -2286,8 +2409,8 @@ const DashboardContent: React.FC = () => {
                 </div>
 
                 <div style={{ display: 'flex', gap: '16px' }}>
-                  <button type="submit" className="btn btn-primary" style={{ flex: 1 }}>
-                    Lưu thay đổi câu hỏi & Barem
+                  <button type="submit" className="btn btn-primary" style={{ flex: 1 }} disabled={checkingRubric}>
+                    {checkingRubric ? 'Đang soát barem...' : 'Lưu thay đổi câu hỏi & Barem'}
                   </button>
                   <button type="button" className="btn btn-secondary" onClick={() => { setActiveTab('exams'); }} style={{ flex: 1 }}>
                     Quay lại
@@ -2319,7 +2442,7 @@ const DashboardContent: React.FC = () => {
               borderRadius: '8px',
               textAlign: 'center',
               fontWeight: 'bold',
-              color: '#c084fc',
+              color: 'var(--accent-color)',
               marginBottom: '24px',
               fontSize: '15px'
             }}>
@@ -2335,7 +2458,7 @@ const DashboardContent: React.FC = () => {
             <div className="table-container">
               <table className="app-table" style={{ borderCollapse: 'collapse', width: '100%', border: '1px solid var(--border-color)' }}>
                 <thead>
-                  <tr style={{ backgroundColor: 'rgba(255,255,255,0.02)' }}>
+                  <tr style={{ backgroundColor: 'var(--surface-subtle)' }}>
                     <th style={{ width: '150px', border: '1px solid var(--border-color)', textAlign: 'center' }}>CÂU</th>
                     <th style={{ border: '1px solid var(--border-color)' }}>NỘI DUNG</th>
                     <th style={{ width: '120px', border: '1px solid var(--border-color)', textAlign: 'center' }}>ĐIỂM</th>
@@ -2357,7 +2480,7 @@ const DashboardContent: React.FC = () => {
                               textAlign: 'center',
                               fontWeight: 'bold',
                               verticalAlign: 'middle',
-                              backgroundColor: 'rgba(255,255,255,0.01)'
+                              backgroundColor: 'var(--surface-subtle)'
                             }}
                           >
                             <div style={{ fontSize: '15px' }}>{qIdx + 1}</div>
@@ -2420,19 +2543,20 @@ const DashboardContent: React.FC = () => {
 const AuthView: React.FC = () => {
   const { login } = useAuth();
   const [isRegister, setIsRegister] = useState(false);
+  const [isResetting, setIsResetting] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
-  const [role, setRole] = useState<'TEACHER' | 'STUDENT'>('STUDENT');
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     try {
       if (isRegister) {
-        // Register API call
-        await axios.post('/auth/register', { email, password, name, role });
+        // Tự đăng ký luôn là tài khoản học sinh (tài khoản giáo viên do quản trị tạo)
+        await axios.post('/auth/register', { email, password, name });
         alert('Đăng ký tài khoản thành công! Hãy đăng nhập.');
         setIsRegister(false);
       } else {
@@ -2441,9 +2565,28 @@ const AuthView: React.FC = () => {
         login(res.data.access_token, res.data.user);
       }
     } catch (err: any) {
-      setError(err.response?.data?.message || 'Có lỗi xảy ra, vui lòng thử lại.');
+      setError(apiErrorMessage(err));
     }
   };
+
+  if (isResetting) {
+    return (
+      <div className="auth-container">
+        <div className="auth-card">
+          <h2 className="auth-title">MAGR</h2>
+          <p className="auth-subtitle">Đặt lại mật khẩu</p>
+          <PasswordResetForm
+            onDone={(msg) => {
+              setIsResetting(false);
+              setError('');
+              setNotice(msg);
+            }}
+            onCancel={() => setIsResetting(false)}
+          />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="auth-container">
@@ -2456,6 +2599,11 @@ const AuthView: React.FC = () => {
         {error && (
           <div style={{ backgroundColor: 'var(--error-bg)', color: 'var(--error-color)', padding: '12px', borderRadius: '6px', fontSize: '13px', marginBottom: '20px', textAlign: 'center', border: '1px solid rgba(239, 68, 68, 0.2)' }}>
             {error}
+          </div>
+        )}
+        {notice && !error && (
+          <div style={{ backgroundColor: 'var(--success-bg)', color: 'var(--success-color)', padding: '12px', borderRadius: '6px', fontSize: '13px', marginBottom: '20px', textAlign: 'center' }}>
+            {notice}
           </div>
         )}
 
@@ -2487,31 +2635,26 @@ const AuthView: React.FC = () => {
           </div>
 
           <div className="form-group">
-            <label className="form-label">Mật khẩu</label>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+              <label className="form-label">Mật khẩu</label>
+              {!isRegister && (
+                <span style={{ fontSize: '12px', color: 'var(--primary-color)', cursor: 'pointer', fontWeight: 600 }} onClick={() => { setError(''); setNotice(''); setIsResetting(true); }}>
+                  Quên mật khẩu?
+                </span>
+              )}
+            </div>
             <input
               type="password"
               className="form-input"
               placeholder="••••••••"
+              autoComplete={isRegister ? 'new-password' : 'current-password'}
+              minLength={isRegister ? 8 : undefined}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               required
             />
+            {isRegister && <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '6px' }}>Tối thiểu 8 ký tự. Trang này chỉ tạo tài khoản học sinh.</div>}
           </div>
-
-          {isRegister && (
-            <div className="form-group">
-              <label className="form-label">Vai trò</label>
-              <select
-                className="form-input"
-                value={role}
-                onChange={(e) => setRole(e.target.value as 'TEACHER' | 'STUDENT')}
-                style={{ backgroundColor: 'var(--bg-primary)' }}
-              >
-                <option value="STUDENT">Học sinh (Student)</option>
-                <option value="TEACHER">Giáo viên (Teacher)</option>
-              </select>
-            </div>
-          )}
 
           <button type="submit" className="btn btn-primary btn-full" style={{ marginTop: '12px' }}>
             {isRegister ? 'Đăng ký tài khoản' : 'Đăng nhập'}

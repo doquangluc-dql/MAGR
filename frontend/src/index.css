@@ -21,6 +21,22 @@
   --warning-color: #f59e0b;
   --warning-bg: rgba(245, 158, 11, 0.1);
 
+  /* Màu phụ theo theme (dùng thay cho mã màu cứng trong inline style) */
+  --info-color: #38bdf8;
+  --accent-color: #c084fc;
+  --bg-secondary: #1e293b;
+  --surface-subtle: rgba(255, 255, 255, 0.02);
+  --surface-hover: rgba(255, 255, 255, 0.02);
+  --table-head-bg: rgba(15, 23, 42, 0.5);
+  --image-bg: #090d16;
+  --code-bg: #0f172a;
+  --code-inner-bg: #020617;
+  --code-text: #e2e8f0;
+  --shadow-sm: 0 4px 6px -1px rgba(0, 0, 0, 0.2);
+  --shadow-lg: 0 20px 25px -5px rgba(0, 0, 0, 0.5), 0 10px 10px -5px rgba(0, 0, 0, 0.3);
+  --auth-bg-glow-1: rgba(59, 130, 246, 0.08);
+  --auth-bg-glow-2: rgba(16, 185, 129, 0.05);
+
   --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --font-heading: 'Outfit', var(--font-sans);
 
@@ -34,15 +50,42 @@
 }
 
 body.light-theme {
-  --bg-primary: #f8fafc;
+  --bg-primary: #f1f5f9;
   --bg-sidebar: #ffffff;
   --bg-card: #ffffff;
-  --bg-card-hover: #f1f5f9;
+  --bg-card-hover: #eef2f7;
   --border-color: #e2e8f0;
 
   --text-primary: #0f172a;
   --text-secondary: #475569;
-  --text-muted: #94a3b8;
+  /* #94a3b8 quá nhạt trên nền trắng -> đậm hơn để đọc được */
+  --text-muted: #64748b;
+
+  /* Màu nhấn đậm hơn để chữ màu trên nền trắng đủ tương phản */
+  --primary-color: #2563eb;
+  --primary-glow: rgba(37, 99, 235, 0.1);
+  --primary-hover: #1d4ed8;
+  --success-color: #047857;
+  --success-bg: rgba(16, 185, 129, 0.14);
+  --error-color: #dc2626;
+  --error-bg: rgba(239, 68, 68, 0.12);
+  --warning-color: #b45309;
+  --warning-bg: rgba(245, 158, 11, 0.16);
+
+  --info-color: #0369a1;
+  --accent-color: #7c3aed;
+  --bg-secondary: #f8fafc;
+  --surface-subtle: #f8fafc;
+  --surface-hover: #f8fafc;
+  --table-head-bg: #f8fafc;
+  --image-bg: #e2e8f0;
+  --code-bg: #f8fafc;
+  --code-inner-bg: #ffffff;
+  --code-text: #0f172a;
+  --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-lg: 0 10px 30px -10px rgba(15, 23, 42, 0.18);
+  --auth-bg-glow-1: rgba(37, 99, 235, 0.08);
+  --auth-bg-glow-2: rgba(16, 185, 129, 0.06);
 }
 
 /* Reset & Global */
@@ -103,8 +146,8 @@ a {
   justify-content: center;
   min-height: 100vh;
   padding: 20px;
-  background: radial-gradient(circle at 10% 20%, rgba(59, 130, 246, 0.08) 0%, transparent 40%),
-    radial-gradient(circle at 90% 80%, rgba(16, 185, 129, 0.05) 0%, transparent 40%),
+  background: radial-gradient(circle at 10% 20%, var(--auth-bg-glow-1) 0%, transparent 40%),
+    radial-gradient(circle at 90% 80%, var(--auth-bg-glow-2) 0%, transparent 40%),
     var(--bg-primary);
 }
 
@@ -115,7 +158,7 @@ a {
   border: 1px solid var(--border-color);
   border-radius: var(--border-radius-lg);
   padding: 40px;
-  box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.5), 0 10px 10px -5px rgba(0, 0, 0, 0.3);
+  box-shadow: var(--shadow-lg);
 }
 
 .auth-title {
@@ -297,7 +340,7 @@ a {
   border-radius: var(--border-radius-lg);
   padding: 24px;
   margin-bottom: 24px;
-  box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.2);
+  box-shadow: var(--shadow-sm);
 }
 
 .stat-label {
@@ -329,7 +372,7 @@ a {
   /* Bảng rộng hơn màn hình (điện thoại) thì cuộn ngang trong khung, không làm vỡ trang */
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
-  box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.2);
+  box-shadow: var(--shadow-sm);
   margin-bottom: 24px;
 }
 
@@ -341,7 +384,7 @@ a {
 
 .app-table th {
   padding: 16px 24px;
-  background-color: rgba(15, 23, 42, 0.5);
+  background-color: var(--table-head-bg);
   font-size: 12px;
   font-weight: 600;
   text-transform: uppercase;
@@ -362,7 +405,7 @@ a {
 }
 
 .app-table tbody tr:hover td {
-  background-color: rgba(255, 255, 255, 0.02);
+  background-color: var(--surface-hover);
 }
 
 /* Badges */
@@ -445,7 +488,12 @@ a {
 
 .btn-primary {
   background-color: var(--primary-color);
-  color: var(--text-primary);
+  color: #ffffff;
+}
+
+.btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .btn-primary:hover {
@@ -568,7 +616,7 @@ a {
 .step-math {
   font-size: 14px;
   padding: 12px;
-  background-color: rgba(255, 255, 255, 0.02);
+  background-color: var(--surface-subtle);
   border-radius: var(--border-radius-sm);
   margin-bottom: 12px;
   color: var(--text-primary);
@@ -661,11 +709,12 @@ a {
     width: min(280px, 82vw);
     transform: translateX(-100%);
     z-index: 200;
-    box-shadow: 8px 0 24px rgba(0, 0, 0, 0.4);
   }
 
   .sidebar.mobile-open {
     transform: translateX(0);
+    /* Bóng chỉ khi menu đang mở, tránh vệt bóng lòi ra mép trái lúc menu ẩn */
+    box-shadow: 8px 0 24px rgba(0, 0, 0, 0.4);
   }
 
   /* Trên điện thoại luôn hiện đủ chữ, bỏ chế độ thu gọn */
@@ -807,7 +856,7 @@ a {
   background-color: var(--bg-card);
   border: 1px solid var(--border-color);
   border-radius: var(--border-radius-md);
-  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.4);
+  box-shadow: var(--shadow-lg);
 }
 
 .exam-switch-item {
@@ -830,4 +879,100 @@ a {
 .exam-switch-item.active {
   color: var(--primary-color);
   font-weight: 600;
+}
+
+/* Giao diện sáng: thẻ và bảng có bóng nhẹ để tách khỏi nền */
+body.light-theme .panel-card,
+body.light-theme .stat-card,
+body.light-theme .image-panel {
+  box-shadow: var(--shadow-sm);
+}
+
+body.light-theme .menu-item.active {
+  background-color: #e8effd;
+}
+
+/* Thanh cuộn dễ nhìn ở cả hai giao diện */
+body.light-theme ::-webkit-scrollbar-thumb {
+  background-color: #cbd5e1;
+}
+
+/* Tên người dùng + vai trò + nút sáng/tối + đăng xuất (góc phải trên) */
+.user-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.user-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin-right: 4px;
+}
+
+.user-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 220px;
+}
+
+.role-badge {
+  flex-shrink: 0;
+  padding: 3px 10px;
+  border-radius: 9999px;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.role-student {
+  background-color: var(--primary-glow);
+  color: var(--primary-color);
+  border: 1px solid var(--primary-color);
+}
+
+.role-teacher {
+  background-color: rgba(168, 85, 247, 0.12);
+  color: var(--accent-color);
+  border: 1px solid var(--accent-color);
+}
+
+.btn-logout:hover {
+  color: var(--error-color);
+  border-color: var(--error-color);
+}
+
+@media (max-width: 768px) {
+  .mobile-topbar .logo-text {
+    flex: 0 0 auto;
+  }
+
+  .mobile-topbar .user-controls {
+    flex: 1;
+    justify-content: flex-end;
+  }
+
+  .user-name {
+    max-width: 30vw;
+    font-size: 13px;
+  }
+
+  .role-badge {
+    padding: 2px 8px;
+    font-size: 11px;
+  }
+}
+
+@media (max-width: 380px) {
+  /* Màn hình rất hẹp: chỉ giữ huy hiệu vai trò */
+  .user-name {
+    display: none;
+  }
 }
