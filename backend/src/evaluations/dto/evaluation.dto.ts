@@ -10,9 +10,13 @@ export class OverrideStepDto {
   @IsBoolean()
   isMarkedIncorrect: boolean;
 
-  @IsNotEmpty()
   @IsString()
   teacherFeedback: string;
+
+  // Danh sách khoanh lỗi giữ lại (giáo viên có thể gỡ khoanh sai); bỏ trống = không đổi
+  @IsOptional()
+  @IsArray()
+  errorMarks?: any[];
 }
 
 export class OverrideEvaluationDto {

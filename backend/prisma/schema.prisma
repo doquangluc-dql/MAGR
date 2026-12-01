@@ -132,6 +132,8 @@ model StepEvaluation {
   isMarkedIncorrect Boolean    // True if student made an error here
   aiReasoning       String     // Explanation from the grading worker
   teacherFeedback   String?    // Optional manual correction explanation
+  // Chỗ sai được khoanh trên ảnh: [{ bbox: [x1,y1,x2,y2] 0-999, region_id, focus (LaTeX, phần sai trong \textcolor{red}{}), precise }]
+  errorMarks        Json?
   rubricIssue       String?    // AI nghi barem sai / học sinh giải cách khác đúng -> giáo viên cần xem (không hiện cho học sinh)
 }
 

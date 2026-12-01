@@ -25,6 +25,7 @@ export class EvaluationsService {
       is_marked_incorrect: boolean;
       ai_reasoning: string;
       rubric_issue?: string | null;
+      error_marks?: any[];
     }>;
   }) {
     const submission = await this.prisma.submission.findUnique({
@@ -68,6 +69,7 @@ export class EvaluationsService {
               isMarkedIncorrect: step.is_marked_incorrect,
               aiReasoning: step.ai_reasoning,
               rubricIssue: step.rubric_issue || null,
+              errorMarks: step.error_marks?.length ? (step.error_marks as Prisma.InputJsonValue) : Prisma.DbNull,
             },
           }),
         ),
@@ -199,14 +201,18 @@ export class EvaluationsService {
         },
       });
 
-      // Update step evaluations
+      // Update step evaluations (chỉ các ý thuộc đúng bài này)
       await Promise.all(
         dto.steps.map((step) =>
-          tx.stepEvaluation.update({
-            where: { id: step.stepEvaluationId },
+          tx.stepEvaluation.updateMany({
+            where: { id: step.stepEvaluationId, evaluationId },
             data: {
               isMarkedIncorrect: step.isMarkedIncorrect,
               teacherFeedback: step.teacherFeedback,
+              // Giáo viên gỡ khoanh sai
+              ...(step.errorMarks !== undefined && {
+                errorMarks: step.errorMarks.length ? (step.errorMarks as Prisma.InputJsonValue) : Prisma.DbNull,
+              }),
             },
           }),
         ),

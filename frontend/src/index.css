@@ -976,3 +976,58 @@ body.light-theme ::-webkit-scrollbar-thumb {
     display: none;
   }
 }
+
+/* Khoanh chỗ sai trên ảnh bài làm (ErrorMarkedImage) */
+.error-mark {
+  position: absolute;
+  box-sizing: border-box;
+  padding: 0;
+  border: 3px solid #ef4444;
+  border-radius: 6px;
+  background-color: rgba(239, 68, 68, 0.1);
+  cursor: pointer;
+  transition: opacity 0.2s, box-shadow 0.2s, background-color 0.2s;
+}
+
+.error-mark:hover,
+.error-mark.active {
+  background-color: rgba(239, 68, 68, 0.2);
+  box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.35);
+  z-index: 2;
+}
+
+.error-mark.dimmed {
+  opacity: 0.35;
+}
+
+.error-mark-label {
+  position: absolute;
+  top: -12px;
+  left: -12px;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 5px;
+  border-radius: 9999px;
+  background-color: #ef4444;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 22px;
+  text-align: center;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+}
+
+/* Nhận xét của ý đang được chọn (liên kết với khung đỏ) */
+.step-item.step-active {
+  outline: 2px solid #ef4444;
+  outline-offset: 4px;
+  border-radius: 6px;
+}
+
+.error-focus {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background-color: var(--error-bg);
+  font-size: 14px;
+}

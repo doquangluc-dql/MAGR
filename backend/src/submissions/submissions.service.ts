@@ -329,10 +329,13 @@ export class SubmissionsService {
   ) {
     // 1. Bài làm dạng text: bài chép theo vùng (Gemini); chưa cấu hình transcriber thì dùng OCR cũ
     let ocrContent = sub.ocrContent;
+    let regions: { box_id: string; bbox: number[]; latex: string }[] | undefined;
     if (useTranscriber) {
       try {
         const transcript = await this.ensureTranscript(sub.id);
         ocrContent = this.buildLabeledTranscript(transcript);
+        // Vùng + nội dung chép -> worker dùng để khoanh chỗ sai trên ảnh
+        regions = (transcript?.regions || []).map((r: any) => ({ box_id: r.box_id, bbox: r.bbox, latex: r.latex || '' }));
       } catch (err: any) {
         throw new Error(`Chép bài thất bại: ${err.message}`);
       }
@@ -346,6 +349,7 @@ export class SubmissionsService {
       submission_id: sub.id,
       s3_image_url: sub.imageUrl,
       ocr_content: ocrContent,
+      regions,
       problem_description: sub.question.content,
       rubric_steps: sub.question.rubricSteps.map((step) => ({
         id: step.id,
@@ -372,6 +376,7 @@ export class SubmissionsService {
         is_marked_incorrect: s.is_marked_incorrect,
         ai_reasoning: s.ai_reasoning,
         rubric_issue: s.rubric_issue,
+        error_marks: Array.isArray(s.error_marks) ? s.error_marks : [],
       })),
     });
   }

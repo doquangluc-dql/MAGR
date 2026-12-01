@@ -23,6 +23,8 @@ interface ImageViewerWithBboxProps {
   bboxes?: BboxItem[] | null;
   // Có bài chép thì vẽ theo vùng B1, B2... thay cho box OCR thô
   regions?: TranscriptRegion[] | null;
+  // Khung đỏ chỗ sai (vẽ trên cùng): [{key, label, bbox}]
+  errorMarks?: { key: string; label: string; bbox: [number, number, number, number] }[];
   // Hover hai chiều với TranscriptPanel (tùy chọn)
   hoveredBoxId?: string | null;
   onHoverBox?: (boxId: string | null) => void;
@@ -35,6 +37,7 @@ export const ImageViewerWithBbox: React.FC<ImageViewerWithBboxProps> = ({
   imageUrl,
   bboxes = [],
   regions,
+  errorMarks = [],
   hoveredBoxId,
   onHoverBox,
   ocrStatus,
@@ -226,6 +229,28 @@ export const ImageViewerWithBbox: React.FC<ImageViewerWithBboxProps> = ({
               objectFit: 'contain'
             }}
           />
+
+          {/* Khung đỏ: chỗ sai do AI khoanh (luôn hiện, kể cả khi ẩn vùng chép bài) */}
+          {errorMarks.map((m) => {
+            const [x1, y1, x2, y2] = m.bbox;
+            return (
+              <div
+                key={m.key}
+                className="error-mark"
+                title={`Chỗ sai của ý ${m.label}`}
+                style={{
+                  left: `${(x1 / 999) * 100}%`,
+                  top: `${(y1 / 999) * 100}%`,
+                  width: `${((x2 - x1) / 999) * 100}%`,
+                  height: `${((y2 - y1) / 999) * 100}%`,
+                  zIndex: 25,
+                  pointerEvents: 'none',
+                }}
+              >
+                <span className="error-mark-label">{m.label}</span>
+              </div>
+            );
+          })}
 
           {/* Render Bounding Boxes */}
           {showBoxes && items.map((item) => {

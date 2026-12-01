@@ -9,6 +9,7 @@ from typing import List, Dict, Any, Optional
 # Kế thừa hàm OCR mà bạn đã chỉnh sửa
 from ocr_client import perform_ocr
 from transcriber import DEFAULT_TRANSCRIBE_MODEL, transcribe_image
+from localizer import localize_errors
 
 # Khởi tạo App Modal
 app = modal.App("magr-ai-worker")
@@ -18,7 +19,7 @@ worker_image = (
     modal.Image.debian_slim(python_version="3.10")
     .pip_install("fastapi[standard]", "pydantic", "requests", "pillow")
     # Modal >= 1.0 không còn tự mount các module local; phải thêm các module này vào image
-    .add_local_python_source("ocr_client", "transcriber")
+    .add_local_python_source("ocr_client", "transcriber", "localizer")
 )
 
 # Payload mong đợi từ Backend NestJS gửi sang
@@ -29,6 +30,8 @@ class GradingTask(BaseModel):
     ocr_content: Optional[str] = None
     problem_description: Optional[str] = ""
     rubric_steps: List[Dict[str, Any]] = []
+    # Bài chép theo vùng [{box_id, bbox, latex}] -> dùng để khoanh chỗ sai trên ảnh
+    regions: Optional[List[Dict[str, Any]]] = None
 
 # Payload chép bài (backend gửi khi giáo viên bấm chấm)
 class TranscribeTask(BaseModel):
@@ -221,7 +224,38 @@ def grade_submission(task: GradingTask, x_worker_token: Optional[str] = Header(d
                 "is_marked_incorrect": is_marked_incorrect,
                 "ai_reasoning": reasoning,
                 "rubric_issue": rubric_issue,
+                "error_marks": [],
+                # dùng nội bộ cho bước khoanh lỗi
+                "_step_index": step_idx,
+                "_rubric": step.get("latex_content", ""),
+                "_evaluated": matched_eval is not None,
             })
+
+        # 6. Khoanh chỗ sai trên ảnh cho các ý bị chấm sai (cần bài chép theo vùng)
+        localize_cost = None
+        wrong = [s for s in evaluated_steps if s["is_marked_incorrect"] and s["_evaluated"]]
+        if wrong and task.regions and image_url:
+            try:
+                img_res = requests.get(image_url, timeout=60)
+                img_res.raise_for_status()
+                marks, usage = localize_errors(
+                    img_res.content,
+                    task.regions,
+                    [{"step_key": f"S{s['_step_index']}", "rubric_step_id": s["rubric_step_id"],
+                      "rubric": s["_rubric"], "reasoning": s["ai_reasoning"]} for s in wrong],
+                    api_key,
+                    os.getenv("OPENROUTER_LOCALIZE_MODEL") or os.getenv("OPENROUTER_TRANSCRIBE_MODEL") or DEFAULT_TRANSCRIBE_MODEL,
+                )
+                for s in evaluated_steps:
+                    s["error_marks"] = marks.get(s["rubric_step_id"], [])
+                localize_cost = usage.get("cost")
+                print(f"[Modal Worker] 🎯 Khoanh {sum(len(v) for v in marks.values())} chỗ sai cho {len(wrong)} ý sai")
+            except Exception as e:
+                # Khoanh lỗi chỉ là phần phụ: lỗi thì vẫn trả kết quả chấm bình thường
+                print(f"[Modal Worker] ⚠️ Không khoanh được chỗ sai: {e}")
+        for s in evaluated_steps:
+            for k in ("_step_index", "_rubric", "_evaluated"):
+                s.pop(k, None)
 
         earned_score = round(earned_score, 2)
         print(f"[Modal Worker] ✅ Hoàn tất chấm điểm submission {task.submission_id}: {earned_score} điểm.")

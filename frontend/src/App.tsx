@@ -36,6 +36,8 @@ import { MathRenderer } from './components/MathRenderer';
 import { ImageViewerWithBbox } from './components/ImageViewerWithBbox';
 import { QuestionStudentTable } from './components/QuestionStudentTable';
 import { TranscriptPanel, getValidTranscript } from './components/TranscriptPanel';
+import { ErrorMarkedImage, ErrorMark } from './components/ErrorMarkedImage';
+import { ErrorFocus } from './components/ErrorFocus';
 import { TeacherAppealsPanel } from './components/TeacherAppealsPanel';
 import { StudentAppealPanel } from './components/StudentAppealPanel';
 import { formatScore, isEvaluationError, getEvaluationErrorMessage, needsGrading, questionMaxScore } from './utils/submissionStatus';
@@ -175,7 +177,7 @@ const DashboardContent: React.FC = () => {
 
   // Grading Override States
   const [overrideTotalScore, setOverrideTotalScore] = useState<number>(0);
-  const [overrideSteps, setOverrideSteps] = useState<Array<{ stepEvaluationId: string; isMarkedIncorrect: boolean; teacherFeedback: string }>>([]);
+  const [overrideSteps, setOverrideSteps] = useState<Array<{ stepEvaluationId: string; isMarkedIncorrect: boolean; teacherFeedback: string; errorMarks?: any[] }>>([]);
 
   // UI Control States
   const [showCreateExamForm, setShowCreateExamForm] = useState(false);
@@ -192,6 +194,24 @@ const DashboardContent: React.FC = () => {
   const [selectedForGrading, setSelectedForGrading] = useState<Set<string>>(new Set());
   const [hoveredBoxId, setHoveredBoxId] = useState<string | null>(null);
   const [checkingRubric, setCheckingRubric] = useState(false);
+  // Học sinh: ý đang được chọn để liên kết khung đỏ trên ảnh <-> nhận xét
+  const [activeErrorStep, setActiveErrorStep] = useState<string | null>(null);
+  const selectErrorStep = (stepId: string | null) => {
+    setActiveErrorStep(stepId);
+    if (stepId) {
+      setTimeout(() => document.getElementById(`step-${stepId}`)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 50);
+    }
+  };
+  // Khung đỏ của các ý bị chấm sai (chỉ có khi đã công bố điểm)
+  const buildErrorMarks = (evaluation: any, rubricSteps: any[]): ErrorMark[] =>
+    (evaluation?.stepEvaluations || [])
+      .filter((st: any) => st.isMarkedIncorrect && Array.isArray(st.errorMarks))
+      .flatMap((st: any) => {
+        const idx = rubricSteps?.find((r: any) => r.id === st.rubricStepId)?.stepIndex;
+        return st.errorMarks
+          .filter((m: any) => Array.isArray(m.bbox) && m.bbox.length === 4)
+          .map((m: any, i: number) => ({ key: `${st.id}-${i}`, stepKey: st.id, label: String(idx ?? '!'), bbox: m.bbox }));
+      });
   const [rubricReview, setRubricReview] = useState<{ issues: { step_index: number; message: string }[]; resolve: (save: boolean) => void } | null>(null);
 
   const getSubmissionStatusInfo = (sub: any) => {
@@ -673,7 +693,8 @@ const DashboardContent: React.FC = () => {
           evalData.stepEvaluations.map((step: any) => ({
             stepEvaluationId: step.id,
             isMarkedIncorrect: step.isMarkedIncorrect,
-            teacherFeedback: step.teacherFeedback || ''
+            teacherFeedback: step.teacherFeedback || '',
+            errorMarks: Array.isArray(step.errorMarks) ? step.errorMarks : []
           }))
         );
       } else {
@@ -1800,13 +1821,13 @@ const DashboardContent: React.FC = () => {
                                 </button>
                               </div>
 
-                              <div>
-                                <img
-                                  src={sub.imageUrl}
-                                  alt="Bài làm của bạn"
-                                  style={{ display: 'block', maxWidth: '100%', maxHeight: '70vh', margin: '0 auto', objectFit: 'contain', borderRadius: '8px', border: '1px solid var(--border-color)' }}
-                                />
-                              </div>
+                              <ErrorMarkedImage
+                                imageUrl={sub.imageUrl}
+                                alt="Bài làm của bạn"
+                                marks={sub.isPublished ? buildErrorMarks(sub.evaluation, q.rubricSteps) : []}
+                                activeStepKey={activeErrorStep}
+                                onSelectStep={selectErrorStep}
+                              />
                             </div>
 
                             {/* Graded Details display */}
@@ -1820,8 +1841,16 @@ const DashboardContent: React.FC = () => {
                                   {[...(sub.evaluation.stepEvaluations || [])]
                                     .map((step: any) => ({ step, rubric: q.rubricSteps?.find((r: any) => r.id === step.rubricStepId) }))
                                     .sort((a: any, b: any) => (a.rubric?.stepIndex ?? 999) - (b.rubric?.stepIndex ?? 999))
-                                    .map(({ step, rubric }: any, sIdx: number) => (
-                                    <div key={step.id} className={`step-item ${step.isMarkedIncorrect ? 'incorrect' : 'correct'}`}>
+                                    .map(({ step, rubric }: any, sIdx: number) => {
+                                    const marks = step.isMarkedIncorrect && Array.isArray(step.errorMarks) ? step.errorMarks : [];
+                                    return (
+                                    <div
+                                      key={step.id}
+                                      id={`step-${step.id}`}
+                                      className={`step-item ${step.isMarkedIncorrect ? 'incorrect' : 'correct'} ${activeErrorStep === step.id ? 'step-active' : ''}`}
+                                      onClick={marks.length ? () => selectErrorStep(activeErrorStep === step.id ? null : step.id) : undefined}
+                                      style={marks.length ? { cursor: 'pointer' } : undefined}
+                                    >
                                       <div className="step-header">
                                         <span className="step-title">
                                           Ý {rubric?.stepIndex ?? sIdx + 1}
@@ -1838,6 +1867,12 @@ const DashboardContent: React.FC = () => {
                                       )}
                                       <div className="step-reasoning">
                                         <div><MathRenderer math={(step.aiReasoning || '').replace(/\s*\n+\s*/g, ' ')} /></div>
+                                        {marks.filter((m: any) => m.focus).map((m: any, i: number) => (
+                                          <div key={i} className="error-focus">
+                                            <strong style={{ color: 'var(--error-color)' }}>Chỗ sai{marks.length > 1 ? ` ${i + 1}` : ''}: </strong>
+                                            <ErrorFocus focus={m.focus} />
+                                          </div>
+                                        ))}
                                         {step.teacherFeedback && (
                                           <div style={{ marginTop: '8px', borderTop: '1px solid var(--border-color)', paddingTop: '6px', color: 'var(--primary-color)' }}>
                                             <strong>Phản hồi từ Giáo viên:</strong> {step.teacherFeedback}
@@ -1845,7 +1880,8 @@ const DashboardContent: React.FC = () => {
                                         )}
                                       </div>
                                     </div>
-                                  ))}
+                                    );
+                                  })}
                                 </div>
                               </div>
                             )}
@@ -1948,6 +1984,11 @@ const DashboardContent: React.FC = () => {
                   imageUrl={selectedSubmission.imageUrl}
                   bboxes={selectedSubmission.ocrBboxes}
                   regions={getValidTranscript(selectedSubmission)?.regions}
+                  errorMarks={(selectedSubmission.evaluation?.stepEvaluations || []).flatMap((st: any, i: number) => {
+                    const o = overrideSteps[i];
+                    if (!o?.isMarkedIncorrect) return [];
+                    return (o.errorMarks || []).map((m: any, j: number) => ({ key: `${st.id}-${j}`, label: String(st.rubricStep?.stepIndex ?? i + 1), bbox: m.bbox }));
+                  })}
                   hoveredBoxId={hoveredBoxId}
                   onHoverBox={setHoveredBoxId}
                   ocrStatus={selectedSubmission.ocrStatus}
@@ -2055,6 +2096,29 @@ const DashboardContent: React.FC = () => {
                             <div className="step-math" style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
                               Barem max: +{formatScore(step.rubricStep?.maxScore || 0)}đ
                             </div>
+
+                            {localOverride.isMarkedIncorrect && (localOverride.errorMarks?.length ?? 0) > 0 && (
+                              <div style={{ marginBottom: '10px' }}>
+                                <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginBottom: '4px' }}>Chỗ sai được khoanh trên ảnh (gỡ nếu AI khoanh nhầm):</div>
+                                {(localOverride.errorMarks || []).map((m: any, j: number) => (
+                                  <div key={j} className="error-focus" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginTop: '4px' }}>
+                                    <span><ErrorFocus focus={m.focus || 'Khung khoanh không có mô tả'} /></span>
+                                    <button
+                                      type="button"
+                                      className="btn btn-secondary"
+                                      style={{ padding: '2px 8px', fontSize: '12px', minHeight: 'unset', flexShrink: 0 }}
+                                      onClick={() => {
+                                        const updated = [...overrideSteps];
+                                        updated[idx] = { ...updated[idx], errorMarks: (updated[idx].errorMarks || []).filter((_: any, k: number) => k !== j) };
+                                        setOverrideSteps(updated);
+                                      }}
+                                    >
+                                      ✕ Gỡ
+                                    </button>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
 
                             {step.rubricIssue && (
                               <div style={{ display: 'flex', gap: '8px', alignItems: 'flex-start', padding: '10px 12px', marginBottom: '10px', borderRadius: '6px', backgroundColor: 'var(--warning-bg)', border: '1px solid var(--warning-color)', fontSize: '13px' }}>
