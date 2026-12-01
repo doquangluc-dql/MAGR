@@ -29,7 +29,7 @@ export const ImageModal: React.FC<ImageModalProps> = ({ imageUrl, title, onClose
           maxWidth: 'min(1000px, 100%)', maxHeight: '100%', display: 'flex', flexDirection: 'column', gap: '8px',
         }}
       >
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}>
           <strong style={{ fontSize: '14px' }}>{title}</strong>
           <div style={{ display: 'flex', gap: '8px' }}>
             <a href={imageUrl} target="_blank" rel="noreferrer" className="btn btn-secondary" style={{ padding: '4px 10px', fontSize: '12px' }}>

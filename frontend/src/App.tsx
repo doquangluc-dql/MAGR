@@ -6,7 +6,6 @@ import {
   FileCheck,
   LogOut,
   ChevronLeft,
-  ChevronRight,
   User,
   Plus,
   PlusCircle,
@@ -23,7 +22,13 @@ import {
   HelpCircle,
   Settings,
   Sun,
-  Moon
+  Moon,
+  Menu,
+  X,
+  Camera,
+  ImagePlus,
+  ChevronDown,
+  Check
 } from 'lucide-react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { MathRenderer } from './components/MathRenderer';
@@ -33,6 +38,7 @@ import { TranscriptPanel, getValidTranscript } from './components/TranscriptPane
 import { TeacherAppealsPanel } from './components/TeacherAppealsPanel';
 import { StudentAppealPanel } from './components/StudentAppealPanel';
 import { formatScore, isEvaluationError, getEvaluationErrorMessage, needsGrading } from './utils/submissionStatus';
+import { compressImage, formatBytes } from './utils/imageCompress';
 
 // Configure Axios defaults
 // Cấu hình URL gọi tới Backend (Render hoặc Localhost)
@@ -40,7 +46,23 @@ axios.defaults.baseURL = import.meta.env.VITE_API_URL || `http://${window.locati
 
 const DashboardContent: React.FC = () => {
   const { user, logout } = useAuth();
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  // Máy tính: thu gọn = ẩn hẳn thanh bên trái (mở lại bằng nút ☰); nhớ lựa chọn khi tải lại trang
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('sidebarCollapsed') === '1';
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem('sidebarCollapsed', sidebarCollapsed ? '1' : '0');
+    } catch {
+      /* bỏ qua khi trình duyệt chặn localStorage */
+    }
+  }, [sidebarCollapsed]);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [examMenuOpen, setExamMenuOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<string>(
     window.location.hash ? window.location.hash.replace('#', '') : 'home'
   );
@@ -56,6 +78,11 @@ const DashboardContent: React.FC = () => {
       document.body.classList.remove('light-theme');
     }
   };
+
+  // Điện thoại: chọn mục trong menu trượt xong thì tự đóng menu
+  useEffect(() => {
+    setMobileNavOpen(false);
+  }, [activeTab]);
 
   useEffect(() => {
     const currentHash = window.location.hash.replace('#', '');
@@ -99,6 +126,18 @@ const DashboardContent: React.FC = () => {
   // Student Upload States
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [uploadProgress, setUploadProgress] = useState('');
+  const [isUploading, setIsUploading] = useState(false);
+  // Ảnh xem trước để học sinh kiểm tra ảnh chụp trước khi nộp
+  const [filePreviewUrl, setFilePreviewUrl] = useState<string | null>(null);
+  useEffect(() => {
+    if (!selectedFile) {
+      setFilePreviewUrl(null);
+      return;
+    }
+    const url = URL.createObjectURL(selectedFile);
+    setFilePreviewUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [selectedFile]);
 
   // Grading Override States
   const [overrideTotalScore, setOverrideTotalScore] = useState<number>(0);
@@ -174,6 +213,8 @@ const DashboardContent: React.FC = () => {
         if (currentHash === 'student-exams' || currentHash === 'exams') {
           const targetId = matched ? matched.id : loadedExams[0].id;
           handleSelectExam(targetId, undefined, true);
+        } else if (user?.role === 'TEACHER' && matched && (currentHash === 'grading' || currentHash === 'question-grading')) {
+          restoreGradingView(matched.id, currentHash);
         } else if (matched) {
           handleSelectExam(matched.id, undefined, false);
         }
@@ -240,9 +281,36 @@ const DashboardContent: React.FC = () => {
           setActiveTab('student-exams');
         }
       }
+      return examData;
     } catch (err) {
       console.error('Cannot load exam details', err);
       alert('Không thể tải chi tiết kỳ thi');
+      return null;
+    }
+  };
+
+  // Tải lại trang khi đang ở #question-grading / #grading: mở lại đúng câu hỏi và bài làm đang xem
+  const restoreGradingView = async (examId: string, hash: string) => {
+    const examData = await handleSelectExam(examId, undefined, false);
+    const questionId = localStorage.getItem('gradingQuestionId');
+    const q = examData?.questions?.find((x: any) => x.id === questionId);
+    if (!q) {
+      setActiveTab('exams');
+      return;
+    }
+    try {
+      const res = await axios.get(`/submissions/question/${q.id}`);
+      setSelectedQuestionForSubmissions(q);
+      setSubmissions(res.data);
+      const sub = hash === 'grading' ? res.data.find((s: any) => s.id === localStorage.getItem('gradingSubmissionId')) : null;
+      if (sub) {
+        await handleSelectSubmissionForGrading(sub);
+      } else {
+        setActiveTab('question-grading');
+      }
+    } catch (err) {
+      console.error('Không khôi phục được trang chấm bài', err);
+      setActiveTab('exams');
     }
   };
 
@@ -487,6 +555,7 @@ const DashboardContent: React.FC = () => {
       const res = await axios.get(`/submissions/question/${questionId}`);
       setSubmissions(res.data);
       setSelectedForGrading(new Set());
+      localStorage.setItem('gradingQuestionId', questionId);
       setActiveTab('question-grading');
     } catch (err) {
       alert('Không thể tải danh sách bài nộp');
@@ -529,6 +598,8 @@ const DashboardContent: React.FC = () => {
   };
 
   const handleSelectSubmissionForGrading = async (sub: any) => {
+    localStorage.setItem('gradingSubmissionId', sub.id);
+    localStorage.setItem('gradingQuestionId', sub.questionId);
     try {
       const res = await axios.get(`/evaluations/submission/${sub.id}`);
       const evalData = res.data;
@@ -616,23 +687,28 @@ const DashboardContent: React.FC = () => {
       alert('Vui lòng chọn một file ảnh');
       return;
     }
-    setUploadProgress('Đang chuẩn bị upload...');
+    setIsUploading(true);
+    setUploadProgress('Đang nén ảnh...');
     try {
+      // 0. Nén + xoay đúng chiều ảnh chụp điện thoại để upload nhanh hơn
+      const file = await compressImage(selectedFile);
+
       // 1. Get Presigned S3 URL from Backend
+      setUploadProgress('Đang chuẩn bị upload...');
       const res = await axios.post('/submissions/presigned-url', {
         questionId,
-        contentType: selectedFile.type
+        contentType: file.type
       });
 
       const { presignedUrl, imageUrl } = res.data;
-      setUploadProgress('Đang tải ảnh lên S3...');
+      setUploadProgress(`Đang tải ảnh lên (${formatBytes(file.size)})...`);
 
       // 2. Upload file directly to S3/MinIO using native fetch (prevents JWT auth header leak)
       const uploadResponse = await fetch(presignedUrl, {
         method: 'PUT',
-        body: selectedFile,
+        body: file,
         headers: {
-          'Content-Type': selectedFile.type
+          'Content-Type': file.type
         }
       });
 
@@ -655,7 +731,9 @@ const DashboardContent: React.FC = () => {
       }
     } catch (err) {
       console.error(err);
-      setUploadProgress('Lỗi trong quá trình nộp bài');
+      setUploadProgress('Lỗi trong quá trình nộp bài, vui lòng thử lại');
+    } finally {
+      setIsUploading(false);
     }
   };
 
@@ -677,13 +755,30 @@ const DashboardContent: React.FC = () => {
 
   return (
     <div className="app-shell">
+      {/* Thanh trên cùng (chỉ hiện trên điện thoại) */}
+      <div className="mobile-topbar">
+        <button className="btn-icon" onClick={() => setMobileNavOpen(true)} aria-label="Mở menu">
+          <Menu size={20} />
+        </button>
+        <div className="logo-text">MAGR</div>
+        <button className="btn-icon" onClick={toggleTheme} aria-label="Giao diện Sáng/Tối">
+          {isDarkMode ? <Sun size={18} /> : <Moon size={18} />}
+        </button>
+      </div>
+      {mobileNavOpen && <div className="sidebar-backdrop" onClick={() => setMobileNavOpen(false)} />}
+
       {/* Sidebar */}
-      <div className={`sidebar ${sidebarCollapsed ? 'collapsed' : ''}`}>
+      <div className={`sidebar ${sidebarCollapsed ? 'collapsed' : ''} ${mobileNavOpen ? 'mobile-open' : ''}`}>
         <div className="sidebar-header">
           <div className="logo-text">MAGR</div>
-          <button className="btn-icon" onClick={() => setSidebarCollapsed(!sidebarCollapsed)}>
-            {sidebarCollapsed ? <ChevronRight size={18} /> : <ChevronLeft size={18} />}
+          <button className="btn-icon sidebar-collapse-btn" onClick={() => setSidebarCollapsed(true)} title="Ẩn thanh bên">
+            <ChevronLeft size={18} />
           </button>
+          {mobileNavOpen && (
+            <button className="btn-icon" onClick={() => setMobileNavOpen(false)} aria-label="Đóng menu">
+              <X size={18} />
+            </button>
+          )}
         </div>
 
         <div className="sidebar-menu">
@@ -758,15 +853,21 @@ const DashboardContent: React.FC = () => {
           )}
 
           <div style={{ fontSize: '11px', color: 'var(--text-muted)', textAlign: 'center', marginTop: '12px' }}>
-            {!sidebarCollapsed && "Phiên bản v1.1.0"}
+            Phiên bản v1.1.0
           </div>
         </div>
       </div>
 
       {/* Main Content Area */}
       <div className="main-content">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-          <div className="breadcrumb">
+        <div className="desktop-only" style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+          {sidebarCollapsed && (
+            <button className="btn-icon" onClick={() => setSidebarCollapsed(false)} title="Hiện thanh bên" aria-label="Hiện thanh bên">
+              <Menu size={18} />
+            </button>
+          )}
+          <div className="breadcrumb" style={{ marginBottom: 0 }}>
             <span>Hệ thống</span>
             <span className="breadcrumb-separator">/</span>
             <span className="breadcrumb-active">
@@ -776,6 +877,7 @@ const DashboardContent: React.FC = () => {
               {activeTab === 'grading' && 'Chấm điểm bài làm'}
               {activeTab === 'question-grading' && 'Chấm bài theo câu hỏi'}
             </span>
+          </div>
           </div>
           <button className="btn-icon" onClick={toggleTheme} title="Giao diện Sáng/Tối">
             {isDarkMode ? <Sun size={18} /> : <Moon size={18} />}
@@ -803,7 +905,7 @@ const DashboardContent: React.FC = () => {
               <table className="app-table">
                 <thead>
                   <tr>
-                    <th>STT</th>
+                    <th className="hide-mobile">STT</th>
                     <th>Thông tin kỳ thi</th>
                     <th>Số câu hỏi</th>
                     <th>{user?.role === 'TEACHER' ? 'Số học sinh' : 'Số bài đã nộp'}</th>
@@ -814,10 +916,12 @@ const DashboardContent: React.FC = () => {
                     const submittedCount = ex.questions?.filter((q: any) => q.submissions?.length > 0 && q.submissions[0].status !== 'NOT_SUBMITTED').length || 0;
                     return (
                       <tr key={ex.id} onClick={() => handleSelectExam(ex.id)} style={{ cursor: 'pointer' }}>
-                        <td style={{ width: '60px' }}>{index + 1}</td>
+                        <td className="hide-mobile" style={{ width: '60px' }}>{index + 1}</td>
                         <td>
                           <div style={{ fontWeight: '600' }}>{ex.title}</div>
-                          <div style={{ fontSize: '11px', color: 'var(--text-muted)', fontFamily: 'monospace', marginTop: '2px' }}>ID: {ex.id}</div>
+                          {user?.role === 'TEACHER' && (
+                            <div className="hide-mobile" style={{ fontSize: '11px', color: 'var(--text-muted)', fontFamily: 'monospace', marginTop: '2px' }}>ID: {ex.id}</div>
+                          )}
                         </td>
                         <td>{ex.questions?.length || 0}</td>
                         <td>{user?.role === 'TEACHER' ? (ex.students?.length || 0) : `${submittedCount}/${ex.questions?.length || 0}`}</td>
@@ -840,7 +944,7 @@ const DashboardContent: React.FC = () => {
         {/* TAB 2: TEACHER EXAM MANAGEMENT */}
         {activeTab === 'exams' && selectedExam && (
           <div>
-            <div className="page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div className="page-header" style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', justifyContent: 'space-between', alignItems: 'center' }}>
               <div>
                 {isEditingExam ? (
                   <form onSubmit={handleUpdateExam} style={{ display: 'flex', gap: '12px', alignItems: 'center' }}>
@@ -849,7 +953,7 @@ const DashboardContent: React.FC = () => {
                       className="form-input"
                       value={editExamTitle}
                       onChange={(e) => setEditExamTitle(e.target.value)}
-                      style={{ fontSize: '24px', fontWeight: 'bold', width: '300px' }}
+                      style={{ fontSize: '24px', fontWeight: 'bold', width: 'min(300px, 60vw)' }}
                     />
                     <button type="submit" className="btn btn-primary">Lưu</button>
                     <button type="button" className="btn btn-secondary" onClick={() => setIsEditingExam(false)}>Hủy</button>
@@ -890,7 +994,7 @@ const DashboardContent: React.FC = () => {
             </div>
 
             {/* Sub-tab selection menu bar */}
-            <div style={{ display: 'flex', gap: '8px', borderBottom: '1px solid var(--border-color)', marginBottom: '24px', paddingBottom: '8px' }}>
+            <div className="subtab-bar" style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', borderBottom: '1px solid var(--border-color)', marginBottom: '24px', paddingBottom: '8px' }}>
               <button
                 className={`btn ${examSubTab === 'questions' ? 'btn-primary' : 'btn-secondary'}`}
                 style={{ padding: '8px 16px', borderRadius: '20px' }}
@@ -932,7 +1036,7 @@ const DashboardContent: React.FC = () => {
             {/* Sub-tab 1: QUESTIONS */}
             {examSubTab === 'questions' && (
               <div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
                   <h3>Danh sách các câu hỏi đã tạo</h3>
                   <div style={{ display: 'flex', gap: '12px' }}>
                     <button className="btn btn-secondary" onClick={() => setActiveTab('view-rubrics')}>
@@ -1004,7 +1108,7 @@ const DashboardContent: React.FC = () => {
             {/* Sub-tab 2: STUDENTS */}
             {examSubTab === 'students' && (
               <div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
                   <h3>Danh sách học sinh đã ghi danh</h3>
                   <div style={{ display: 'flex', gap: '8px' }}>
                     <label className="btn btn-secondary" style={{ cursor: 'pointer' }}>
@@ -1253,25 +1357,42 @@ const DashboardContent: React.FC = () => {
               /* VIEW 1: OVERVIEW & QUESTION TABLE */
               <div>
                 <div className="page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '16px' }}>
-                  <div>
-                    <h1 className="page-title">{selectedExam.title}</h1>
-                    <p className="page-subtitle">ID Kỳ thi: {selectedExam.id}</p>
-                  </div>
-                  {exams.length > 1 && (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <span style={{ fontSize: '13px', color: 'var(--text-muted)' }}>Đổi kỳ thi:</span>
-                      <select
-                        className="form-input"
-                        style={{ width: 'auto', padding: '6px 12px', fontSize: '13px' }}
-                        value={selectedExam.id}
-                        onChange={(e) => handleSelectExam(e.target.value)}
+                  <div style={{ position: 'relative', minWidth: 0 }}>
+                    {exams.length > 1 ? (
+                      <button
+                        type="button"
+                        className="exam-switch-trigger"
+                        onClick={() => setExamMenuOpen(!examMenuOpen)}
+                        aria-expanded={examMenuOpen}
+                        title="Đổi kỳ thi"
                       >
-                        {exams.map((ex: any) => (
-                          <option key={ex.id} value={ex.id}>{ex.title}</option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
+                        <h1 className="page-title" style={{ margin: 0 }}>{selectedExam.title}</h1>
+                        <ChevronDown size={28} className={`exam-switch-icon ${examMenuOpen ? 'open' : ''}`} />
+                      </button>
+                    ) : (
+                      <h1 className="page-title">{selectedExam.title}</h1>
+                    )}
+                    {examMenuOpen && (
+                      <>
+                        <div style={{ position: 'fixed', inset: 0, zIndex: 40 }} onClick={() => setExamMenuOpen(false)} />
+                        <div className="exam-switch-menu">
+                          {exams.map((ex: any) => (
+                            <div
+                              key={ex.id}
+                              className={`exam-switch-item ${ex.id === selectedExam.id ? 'active' : ''}`}
+                              onClick={() => {
+                                setExamMenuOpen(false);
+                                if (ex.id !== selectedExam.id) handleSelectExam(ex.id);
+                              }}
+                            >
+                              <span>{ex.title}</span>
+                              {ex.id === selectedExam.id && <Check size={16} />}
+                            </div>
+                          ))}
+                        </div>
+                      </>
+                    )}
+                  </div>
                 </div>
 
                 {/* Stat cards summary */}
@@ -1307,7 +1428,7 @@ const DashboardContent: React.FC = () => {
 
                 {/* Table of Questions */}
                 <div className="panel-card">
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
                     <h3 style={{ margin: 0 }}>Danh sách câu hỏi</h3>
                     <span style={{ fontSize: '13px', color: 'var(--text-muted)' }}>
                       Nhấn vào câu hỏi để xem đề bài và nộp bài làm
@@ -1318,11 +1439,11 @@ const DashboardContent: React.FC = () => {
                     <table className="app-table">
                       <thead>
                         <tr>
-                          <th style={{ width: '70px', textAlign: 'center' }}>STT</th>
+                          <th className="hide-mobile" style={{ width: '70px', textAlign: 'center' }}>STT</th>
                           <th>Tên câu hỏi</th>
                           <th style={{ width: '160px', textAlign: 'center' }}>Điểm số</th>
                           <th style={{ width: '160px', textAlign: 'center' }}>Trạng thái</th>
-                          <th style={{ width: '140px', textAlign: 'center' }}>Thao tác</th>
+                          <th className="hide-mobile" style={{ width: '140px', textAlign: 'center' }}>Thao tác</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -1338,12 +1459,12 @@ const DashboardContent: React.FC = () => {
                               onClick={() => setSelectedQuestionForStudent(q)}
                               style={{ cursor: 'pointer', transition: 'background-color 0.15s ease' }}
                             >
-                              <td style={{ textAlign: 'center', fontWeight: '600' }}>{idx + 1}</td>
+                              <td className="hide-mobile" style={{ textAlign: 'center', fontWeight: '600' }}>{idx + 1}</td>
                               <td>
                                 <div style={{ fontWeight: '600', color: 'var(--text-primary)' }}>
                                   {q.name || `Câu ${idx + 1}`}
                                 </div>
-                                <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '2px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '400px' }}>
+                                <div className="hide-mobile" style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '2px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 'min(400px, 45vw)' }}>
                                   {q.content?.replace(/\$+/g, '').slice(0, 70)}...
                                 </div>
                               </td>
@@ -1361,7 +1482,7 @@ const DashboardContent: React.FC = () => {
                               <td style={{ textAlign: 'center' }}>
                                 <span className={statusInfo.className}>{statusInfo.label}</span>
                               </td>
-                              <td style={{ textAlign: 'center' }}>
+                              <td className="hide-mobile" style={{ textAlign: 'center' }}>
                                 <button
                                   className={`btn ${isSubmitted ? 'btn-secondary' : 'btn-primary'}`}
                                   style={{ padding: '6px 14px', fontSize: '12px', borderRadius: '6px' }}
@@ -1392,7 +1513,7 @@ const DashboardContent: React.FC = () => {
               /* VIEW 2: SINGLE QUESTION DETAIL & SUBMISSION */
               <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
                 {/* Back button and quick navigation */}
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', justifyContent: 'space-between', alignItems: 'center' }}>
                   <button
                     className="btn btn-secondary"
                     onClick={() => {
@@ -1453,7 +1574,7 @@ const DashboardContent: React.FC = () => {
 
                   return (
                     <div className="panel-card" style={{ borderLeft: '4px solid var(--primary-color)' }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', borderBottom: '1px solid var(--border-color)', paddingBottom: '14px' }}>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', borderBottom: '1px solid var(--border-color)', paddingBottom: '14px' }}>
                         <div>
                           <h2 style={{ margin: '0 0 4px 0', fontSize: '20px' }}>
                             {q.name || `Câu ${qIdx + 1}`}
@@ -1486,37 +1607,57 @@ const DashboardContent: React.FC = () => {
 
                       {/* Submit Section or Submitted View */}
                       {(!sub || sub.status === 'NOT_SUBMITTED') ? (
-                        <div style={{ backgroundColor: 'rgba(255,255,255,0.01)', border: '2px dashed var(--border-color)', borderRadius: '12px', padding: '32px 24px', textAlign: 'center' }}>
+                        <div style={{ backgroundColor: 'rgba(255,255,255,0.01)', border: '2px dashed var(--border-color)', borderRadius: '12px', padding: '24px 16px', textAlign: 'center' }}>
                           <Upload size={36} style={{ color: 'var(--primary-color)', marginBottom: '12px' }} />
                           <h4 style={{ marginBottom: '8px' }}>Tải ảnh bài làm tự luận của bạn cho câu hỏi này</h4>
                           <p style={{ color: 'var(--text-secondary)', fontSize: '13px', marginBottom: '20px' }}>
-                            Chấp nhận định dạng ảnh PNG, JPG, JPEG (chụp rõ nét phần trình bày lời giải)
+                            Chụp thẳng, đủ sáng, rõ toàn bộ phần lời giải. Ảnh sẽ được tự động nén trước khi gửi.
                           </p>
 
-                          <div style={{ display: 'flex', justifyContent: 'center', gap: '16px', alignItems: 'center', flexWrap: 'wrap' }}>
+                          {/* Ảnh xem trước */}
+                          {filePreviewUrl && (
+                            <div style={{ marginBottom: '16px' }}>
+                              <img
+                                src={filePreviewUrl}
+                                alt="Ảnh bài làm đã chọn"
+                                style={{ maxWidth: '100%', maxHeight: '50vh', objectFit: 'contain', borderRadius: '8px', border: '1px solid var(--border-color)' }}
+                              />
+                              <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '6px', wordBreak: 'break-all' }}>
+                                {selectedFile?.name} · {selectedFile ? formatBytes(selectedFile.size) : ''}
+                              </div>
+                            </div>
+                          )}
+
+                          <div style={{ display: 'flex', justifyContent: 'center', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
+                            {/* capture="environment": điện thoại mở thẳng camera sau; máy tính thì mở chọn file */}
                             <input
                               type="file"
                               accept="image/*"
-                              onChange={(e) => setSelectedFile(e.target.files?.[0] || null)}
+                              capture="environment"
+                              onChange={(e) => { setSelectedFile(e.target.files?.[0] || null); setUploadProgress(''); e.target.value = ''; }}
+                              style={{ display: 'none' }}
+                              id={`camera-upload-${q.id}`}
+                            />
+                            <input
+                              type="file"
+                              accept="image/*"
+                              onChange={(e) => { setSelectedFile(e.target.files?.[0] || null); setUploadProgress(''); e.target.value = ''; }}
                               style={{ display: 'none' }}
                               id={`file-upload-${q.id}`}
                             />
-                            <label htmlFor={`file-upload-${q.id}`} className="btn btn-secondary" style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                              <Upload size={16} /> Chọn ảnh bài làm
+                            <label htmlFor={`camera-upload-${q.id}`} className="btn btn-secondary" style={{ cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                              <Camera size={16} /> {selectedFile ? 'Chụp lại' : 'Chụp ảnh'}
                             </label>
-                            {selectedFile && (
-                              <span style={{ fontSize: '13px', fontWeight: '500', color: 'var(--primary-color)' }}>
-                                📄 {selectedFile.name}
-                              </span>
-                            )}
-
+                            <label htmlFor={`file-upload-${q.id}`} className="btn btn-secondary" style={{ cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                              <ImagePlus size={16} /> Chọn từ thư viện
+                            </label>
                             <button
                               className="btn btn-primary"
                               onClick={() => handleStudentUpload(q.id)}
-                              disabled={!selectedFile}
-                              style={{ padding: '8px 20px' }}
+                              disabled={!selectedFile || isUploading}
+                              style={{ padding: '8px 20px', flexBasis: filePreviewUrl ? '100%' : 'auto' }}
                             >
-                              Tải lên & Nộp bài
+                              {isUploading ? 'Đang nộp...' : 'Tải lên & Nộp bài'}
                             </button>
                           </div>
                           {uploadProgress && (
@@ -1528,8 +1669,8 @@ const DashboardContent: React.FC = () => {
                       ) : (
                         <div>
                           <div style={{ display: 'flex', gap: '24px', alignItems: 'start', flexWrap: 'wrap' }}>
-                            <div style={{ flex: 1, minWidth: '320px' }}>
-                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+                            <div style={{ flex: 1, minWidth: 'min(320px, 100%)' }}>
+                              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
                                 <div className="form-label" style={{ margin: 0, fontWeight: 600 }}>Bài làm đã nộp:</div>
                                 {sub.submittedAt && (
                                   <div style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
@@ -1558,28 +1699,17 @@ const DashboardContent: React.FC = () => {
                               </div>
 
                               <div>
-                                <ImageViewerWithBbox
-                                  imageUrl={sub.imageUrl}
-                                  bboxes={sub.ocrBboxes}
-                                  regions={getValidTranscript(sub)?.regions}
-                                  hoveredBoxId={hoveredBoxId}
-                                  onHoverBox={setHoveredBoxId}
-                                  ocrStatus={sub.ocrStatus}
-                                  ocrContent={sub.ocrContent}
-                                  altText="Bài làm của bạn"
-                                />
-                                <TranscriptPanel
-                                  submission={sub}
-                                  readOnly
-                                  hoveredBoxId={hoveredBoxId}
-                                  onHoverBox={setHoveredBoxId}
+                                <img
+                                  src={sub.imageUrl}
+                                  alt="Bài làm của bạn"
+                                  style={{ display: 'block', maxWidth: '100%', maxHeight: '70vh', margin: '0 auto', objectFit: 'contain', borderRadius: '8px', border: '1px solid var(--border-color)' }}
                                 />
                               </div>
                             </div>
 
                             {/* Graded Details display */}
                             {sub.isPublished && sub.evaluation && (
-                              <div style={{ flex: 1.2, minWidth: '320px' }}>
+                              <div style={{ flex: 1.2, minWidth: 'min(320px, 100%)' }}>
                                 <h4 style={{ marginBottom: '14px', display: 'flex', alignItems: 'center', gap: '8px' }}>
                                   <CheckCircle size={18} style={{ color: '#10b981' }} />
                                   Phân tích kết quả chấm điểm từng bước:
@@ -1680,6 +1810,12 @@ const DashboardContent: React.FC = () => {
           )
         )}
 
+        {activeTab === 'grading' && !selectedSubmission && (
+          <div className="panel-card" style={{ textAlign: 'center', padding: '40px' }}>
+            <p style={{ color: 'var(--text-muted)' }}>Đang tải bài làm…</p>
+          </div>
+        )}
+
         {/* TAB 4: TEACHER GRADING INTERFACE */}
         {activeTab === 'grading' && selectedSubmission && (
           <div>
@@ -1719,7 +1855,7 @@ const DashboardContent: React.FC = () => {
               {/* Right Column: AI grading output & feedback override inputs */}
               <div className="data-panel">
                 <div className="panel-card">
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
                     <h3>Đánh giá qua AI</h3>
                     <button className="btn btn-primary" onClick={() => handleTriggerAiGrading(selectedSubmission.id)}>
                       Chạy AI Chấm bài
@@ -1763,7 +1899,7 @@ const DashboardContent: React.FC = () => {
                   ) : (
                     <div>
                       {/* Overall points */}
-                      <div className="stat-card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <div className="stat-card" style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', justifyContent: 'space-between', alignItems: 'center' }}>
                         <div>
                           <div className="stat-label">Tổng điểm đánh giá</div>
                           <div className="stat-value">{formatScore(overrideTotalScore)}đ</div>
@@ -1935,7 +2071,7 @@ const DashboardContent: React.FC = () => {
 
                 {/* Rubric steps list */}
                 <div style={{ marginBottom: '24px' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
                     <span className="form-label">Barem điểm từng bước (Rubric)</span>
                     <button
                       type="button"
@@ -1949,7 +2085,7 @@ const DashboardContent: React.FC = () => {
 
                   {rubricSteps.map((step, idx) => (
                     <div key={idx} style={{ padding: '16px', border: '1px solid var(--border-color)', borderRadius: '8px', marginBottom: '16px', backgroundColor: 'rgba(255,255,255,0.01)' }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
                         <span style={{ fontWeight: 'bold' }}>Bước {step.stepIndex}</span>
                         <div style={{ display: 'flex', gap: '12px', alignItems: 'center' }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
@@ -2064,7 +2200,7 @@ const DashboardContent: React.FC = () => {
 
                 {/* Rubric steps list */}
                 <div style={{ marginBottom: '24px' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
                     <span className="form-label">Barem điểm từng bước (Rubric)</span>
                     <button
                       type="button"
@@ -2087,7 +2223,7 @@ const DashboardContent: React.FC = () => {
 
                   {editingQuestion.rubricSteps?.map((step: any, idx: number) => (
                     <div key={idx} style={{ padding: '16px', border: '1px solid var(--border-color)', borderRadius: '8px', marginBottom: '16px', backgroundColor: 'rgba(255,255,255,0.01)' }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
                         <span style={{ fontWeight: 'bold' }}>Bước {step.stepIndex}</span>
                         <div style={{ display: 'flex', gap: '12px', alignItems: 'center' }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
@@ -2165,7 +2301,7 @@ const DashboardContent: React.FC = () => {
         {/* TAB 8: VIEW RUBRICS VIEW */}
         {activeTab === 'view-rubrics' && selectedExam && (
           <div>
-            <div className="page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div className="page-header" style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', justifyContent: 'space-between', alignItems: 'center' }}>
               <div>
                 <h1 className="page-title">Tổng hợp Đề thi & Barem</h1>
                 <p className="page-subtitle">Kỳ thi: {selectedExam.title}</p>
@@ -2312,7 +2448,7 @@ const AuthView: React.FC = () => {
   return (
     <div className="auth-container">
       <div className="auth-card">
-        <h2 className="auth-title">AI GRADIENT</h2>
+        <h2 className="auth-title">MAGR</h2>
         <p className="auth-subtitle">
           {isRegister ? 'Đăng ký tài khoản hệ thống tự luận' : 'Đăng nhập vào cổng chấm điểm tự động'}
         </p>

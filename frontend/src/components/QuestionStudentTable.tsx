@@ -212,7 +212,7 @@ export const QuestionStudentTable: React.FC<QuestionStudentTableProps> = ({
                     </td>
                   )}
                   <td style={{ width: '56px' }}>{r.stt}</td>
-                  <td style={{ fontFamily: 'monospace' }}>{r.mssv}</td>
+                  <td style={{ fontFamily: 'monospace', whiteSpace: 'nowrap' }}>{r.mssv}</td>
                   <td style={{ fontWeight: 600 }}>
                     {r.student.name}
                     {openAppeals > 0 && (

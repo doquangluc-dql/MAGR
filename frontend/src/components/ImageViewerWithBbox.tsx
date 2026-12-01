@@ -296,7 +296,7 @@ export const ImageViewerWithBbox: React.FC<ImageViewerWithBboxProps> = ({
                       left: '50%',
                       transform: 'translateX(-50%)',
                       minWidth: '160px',
-                      maxWidth: '320px',
+                      maxWidth: 'min(320px, 80vw)',
                       padding: '8px 12px',
                       backgroundColor: 'rgba(15, 23, 42, 0.95)',
                       backdropFilter: 'blur(8px)',

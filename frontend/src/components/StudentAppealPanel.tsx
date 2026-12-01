@@ -71,6 +71,9 @@ export const StudentAppealPanel: React.FC<StudentAppealPanelProps> = ({ examId, 
     return q ? questionLabel(q) : 'Câu hỏi';
   };
 
+  // Chưa có câu nào công bố điểm và chưa gửi phản ánh nào: không hiện khung (đỡ chiếm chỗ trên điện thoại)
+  if (publishedQuestions.length === 0 && myAppeals.length === 0) return null;
+
   return (
     <div className="panel-card" style={{ marginTop: '24px', borderLeft: '4px solid #f59e0b' }}>
       <h3 style={{ marginBottom: '6px' }}>Phản ánh kết quả chấm</h3>

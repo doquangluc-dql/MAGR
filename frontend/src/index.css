@@ -153,7 +153,10 @@ a {
 }
 
 .sidebar.collapsed {
-  width: var(--sidebar-collapsed-width);
+  /* Máy tính: ẩn hẳn thanh bên; mở lại bằng nút ☰ ở đầu trang */
+  width: 0;
+  border-right-width: 0;
+  overflow: hidden;
 }
 
 .sidebar-header {
@@ -323,7 +326,9 @@ a {
   background-color: var(--bg-sidebar);
   border: 1px solid var(--border-color);
   border-radius: var(--border-radius-lg);
-  overflow: hidden;
+  /* Bảng rộng hơn màn hình (điện thoại) thì cuộn ngang trong khung, không làm vỡ trang */
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
   box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.2);
   margin-bottom: 24px;
 }
@@ -603,4 +608,226 @@ a {
   max-width: 600px;
   padding: 32px;
   position: relative;
+}
+/* Badge trong bảng không bị xuống dòng ("Chưa nộp", "Đang chờ chấm"...) */
+.app-table .badge {
+  white-space: nowrap;
+}
+
+/* =========================================================
+   Responsive: điện thoại / màn hình hẹp (<= 768px)
+   ========================================================= */
+.mobile-topbar,
+.sidebar-backdrop {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  html,
+  body {
+    overflow-x: hidden;
+  }
+
+  .app-shell {
+    display: block;
+  }
+
+  /* Thanh trên cùng: nút menu + logo + đổi giao diện */
+  .mobile-topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    position: sticky;
+    top: 0;
+    z-index: 90;
+    padding: 10px 16px;
+    background-color: var(--bg-sidebar);
+    border-bottom: 1px solid var(--border-color);
+  }
+
+  .mobile-topbar .logo-text {
+    flex: 1;
+  }
+
+  /* Sidebar thành menu trượt từ trái */
+  .sidebar,
+  .sidebar.collapsed {
+    position: fixed;
+    left: 0;
+    top: 0;
+    height: 100vh;
+    height: 100dvh;
+    width: min(280px, 82vw);
+    transform: translateX(-100%);
+    z-index: 200;
+    box-shadow: 8px 0 24px rgba(0, 0, 0, 0.4);
+  }
+
+  .sidebar.mobile-open {
+    transform: translateX(0);
+  }
+
+  /* Trên điện thoại luôn hiện đủ chữ, bỏ chế độ thu gọn */
+  .sidebar.collapsed .logo-text,
+  .sidebar.collapsed .menu-item-text,
+  .sidebar.collapsed .menu-group-label {
+    opacity: 1;
+    width: auto;
+    pointer-events: auto;
+  }
+
+  .sidebar-collapse-btn {
+    display: none !important;
+  }
+
+  .sidebar-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 150;
+    background-color: rgba(0, 0, 0, 0.5);
+  }
+
+  .desktop-only {
+    display: none !important;
+  }
+
+  .hide-mobile {
+    display: none !important;
+  }
+
+  .main-content {
+    padding: 16px;
+  }
+
+  .page-header {
+    margin-bottom: 20px;
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+
+  .page-title {
+    font-size: 22px;
+    flex-wrap: wrap;
+  }
+
+  .panel-card,
+  .stat-card {
+    padding: 16px;
+  }
+
+  .auth-card {
+    padding: 24px 20px;
+  }
+
+  /* >= 16px để Safari iOS không tự phóng to khi bấm vào ô nhập */
+  .form-input,
+  input,
+  select,
+  textarea {
+    font-size: 16px;
+  }
+
+  .btn {
+    min-height: 40px;
+  }
+
+  .app-table th {
+    padding: 10px 12px;
+    white-space: nowrap;
+    width: auto !important;
+  }
+
+  .app-table td {
+    padding: 12px;
+  }
+
+  .grading-split {
+    gap: 16px;
+  }
+
+  .image-panel {
+    padding: 8px;
+    min-height: 0;
+  }
+
+  .data-panel {
+    overflow: visible;
+  }
+
+  .subtab-bar .btn {
+    white-space: nowrap;
+    padding: 8px 14px !important;
+  }
+}
+
+/* Học sinh: tên kỳ thi kèm mũi tên để đổi kỳ thi */
+.exam-switch-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  padding: 4px 8px 4px 0;
+  background: none;
+  border: none;
+  border-radius: var(--border-radius-md);
+  color: var(--text-primary);
+  cursor: pointer;
+  text-align: left;
+}
+
+.exam-switch-trigger:hover .exam-switch-icon {
+  background-color: var(--bg-card-hover);
+}
+
+.exam-switch-icon {
+  flex-shrink: 0;
+  padding: 2px;
+  border-radius: 6px;
+  color: var(--primary-color);
+  transition: transform 0.2s;
+}
+
+.exam-switch-icon.open {
+  transform: rotate(180deg);
+}
+
+.exam-switch-menu {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: 50;
+  min-width: min(360px, 90vw);
+  max-width: 90vw;
+  max-height: 60vh;
+  overflow-y: auto;
+  margin-top: 6px;
+  padding: 6px;
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: var(--border-radius-md);
+  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.4);
+}
+
+.exam-switch-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 15px;
+  color: var(--text-secondary);
+}
+
+.exam-switch-item:hover {
+  background-color: var(--bg-card-hover);
+  color: var(--text-primary);
+}
+
+.exam-switch-item.active {
+  color: var(--primary-color);
+  font-weight: 600;
 }
