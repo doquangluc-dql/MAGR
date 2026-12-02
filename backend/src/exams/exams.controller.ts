@@ -1,7 +1,7 @@
 import { Controller, Post, Get, Put, Delete, Body, Param, UseGuards, Request } from '@nestjs/common';
 import { ExamsService } from './exams.service';
 import { AccessService } from '../common/access.service';
-import { CreateExamDto, EnrollStudentsDto, ImportStudentsDto } from './dto/exam.dto';
+import { CreateExamDto, EnrollStudentsDto, ImportStudentsDto, SetDeadlineDto } from './dto/exam.dto';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
 import { Roles } from '../auth/roles.decorator';
@@ -15,7 +15,7 @@ export class ExamsController {
   @Roles(Role.TEACHER)
   @Post()
   async create(@Body() dto: CreateExamDto, @Request() req) {
-    return this.examsService.create(dto.title, req.user.id);
+    return this.examsService.create(dto.title, req.user.id, dto.deadline);
   }
 
   @Get()
@@ -47,6 +47,13 @@ export class ExamsController {
   async removeStudent(@Param('id') id: string, @Param('studentId') studentId: string, @Request() req) {
     await this.access.assertExamOwner(req.user.id, id);
     return this.examsService.removeStudent(id, studentId);
+  }
+
+  @Roles(Role.TEACHER)
+  @Put(':id/deadline')
+  async setDeadline(@Param('id') id: string, @Body() dto: SetDeadlineDto, @Request() req) {
+    await this.access.assertExamOwner(req.user.id, id);
+    return this.examsService.setDeadline(id, dto.deadline);
   }
 
   @Roles(Role.TEACHER)

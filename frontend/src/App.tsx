@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import axios from 'axios';
 import {
   Home,
@@ -38,9 +38,13 @@ import { QuestionStudentTable } from './components/QuestionStudentTable';
 import { TranscriptPanel, getValidTranscript } from './components/TranscriptPanel';
 import { ErrorMarkedImage, ErrorMark } from './components/ErrorMarkedImage';
 import { ErrorFocus } from './components/ErrorFocus';
+import { DeadlineBadge, ExamDeadlineEditor } from './components/ExamDeadline';
+import { isExpired, fromLocalInput } from './utils/deadline';
+import { ExamStatsPanel } from './components/ExamStatsPanel';
+import { buildGradeCsv, downloadText } from './utils/examStats';
 import { TeacherAppealsPanel } from './components/TeacherAppealsPanel';
 import { StudentAppealPanel } from './components/StudentAppealPanel';
-import { formatScore, isEvaluationError, getEvaluationErrorMessage, needsGrading, questionMaxScore } from './utils/submissionStatus';
+import { formatScore, isEvaluationError, getEvaluationErrorMessage, needsGrading, questionMaxScore, hasRubricIssue, getGradingState } from './utils/submissionStatus';
 import { compressImage, formatBytes } from './utils/imageCompress';
 import { apiErrorMessage } from './utils/apiError';
 import { PasswordResetForm } from './components/PasswordResetForm';
@@ -148,6 +152,7 @@ const DashboardContent: React.FC = () => {
 
   // Form States
   const [newExamTitle, setNewExamTitle] = useState('');
+  const [newExamDeadline, setNewExamDeadline] = useState('');
   const [newQuestionName, setNewQuestionName] = useState('');
   const [newQuestionContent, setNewQuestionContent] = useState('');
   const [rubricSteps, setRubricSteps] = useState<Array<{ stepIndex: number; latexContent: string; maxScore: number }>>([
@@ -181,7 +186,7 @@ const DashboardContent: React.FC = () => {
 
   // UI Control States
   const [showCreateExamForm, setShowCreateExamForm] = useState(false);
-  const [examSubTab, setExamSubTab] = useState<'questions' | 'students' | 'appeals'>('questions');
+  const [examSubTab, setExamSubTab] = useState<'questions' | 'students' | 'appeals' | 'stats'>('questions');
   const [showAddQuestionForm, setShowAddQuestionForm] = useState(false);
   const [showEnrollStudentForm, setShowEnrollStudentForm] = useState(false);
   const [isEditingExam, setIsEditingExam] = useState(false);
@@ -194,6 +199,16 @@ const DashboardContent: React.FC = () => {
   const [selectedForGrading, setSelectedForGrading] = useState<Set<string>>(new Set());
   const [hoveredBoxId, setHoveredBoxId] = useState<string | null>(null);
   const [checkingRubric, setCheckingRubric] = useState(false);
+  // Trang đang xem (đọc được trong callback/timer mà không bị giá trị cũ của closure)
+  const viewRef = useRef<{ tab: string; subId: string | null }>({ tab: activeTab, subId: null });
+  // Tăng mỗi lần đổi trang: tác vụ async bắt đầu ở trang cũ sẽ không tự chuyển trang nữa
+  const navSeq = useRef(0);
+  useEffect(() => {
+    navSeq.current += 1;
+  }, [activeTab]);
+  useEffect(() => {
+    viewRef.current = { tab: activeTab, subId: selectedSubmission?.id ?? null };
+  }, [activeTab, selectedSubmission]);
   // Học sinh: ý đang được chọn để liên kết khung đỏ trên ảnh <-> nhận xét
   const [activeErrorStep, setActiveErrorStep] = useState<string | null>(null);
   const selectErrorStep = (stepId: string | null) => {
@@ -292,8 +307,9 @@ const DashboardContent: React.FC = () => {
     e.preventDefault();
     if (!newExamTitle) return;
     try {
-      const res = await axios.post('/exams', { title: newExamTitle });
+      const res = await axios.post('/exams', { title: newExamTitle, ...(newExamDeadline && { deadline: fromLocalInput(newExamDeadline) }) });
       setNewExamTitle('');
+      setNewExamDeadline('');
       await fetchExams();
       // Mở luôn kỳ thi vừa tạo, thay vì đứng yên ở form (trước đây trông như không tạo được)
       if (res.data?.id) {
@@ -585,6 +601,42 @@ const DashboardContent: React.FC = () => {
     }
   };
 
+  // Công bố hàng loạt các bài đã chọn (bỏ qua bài chưa chấm / đang chấm / chấm lỗi)
+  const handlePublishSelected = async () => {
+    const chosen = submissions.filter((s: any) => selectedForGrading.has(s.id));
+    if (chosen.length === 0) return;
+    const ready = chosen.filter((s: any) => getGradingState(s) === 'graded' && !s.isPublished);
+    const flagged = ready.filter(hasRubricIssue).length;
+    if (ready.length === 0) {
+      alert('Không có bài nào trong số đã chọn đủ điều kiện công bố (cần đã chấm xong, chưa công bố, không lỗi).');
+      return;
+    }
+    const msg = `Công bố điểm ${ready.length} bài cho học sinh?` +
+      (chosen.length > ready.length ? `\n(${chosen.length - ready.length} bài chưa chấm xong / chấm lỗi / đã công bố sẽ được bỏ qua)` : '') +
+      (flagged > 0 ? `\n\n⚠ ${flagged} bài có ý "Cần xem" (AI nghi barem sai hoặc học sinh giải cách khác). Nên kiểm tra trước khi công bố.` : '');
+    if (!window.confirm(msg)) return;
+    try {
+      const res = await axios.post('/evaluations/publish-batch', { submissionIds: ready.map((s: any) => s.id) });
+      setSelectedForGrading(new Set());
+      await refreshTeacherExamData();
+      alert(`Đã công bố ${res.data.published} bài.`);
+    } catch (err: any) {
+      alert('Không thể công bố: ' + apiErrorMessage(err));
+    }
+  };
+
+  // Xuất bảng điểm cả kỳ thi ra CSV (mở được bằng Excel)
+  const handleExportGrades = async () => {
+    if (!selectedExam) return;
+    try {
+      const res = await axios.get(`/exams/${selectedExam.id}`); // dữ liệu mới nhất
+      const safe = (res.data.title || 'ky-thi').replace(/[\\/:*?"<>|]+/g, '-').trim();
+      downloadText(`Bang-diem-${safe}.csv`, buildGradeCsv(res.data));
+    } catch (err: any) {
+      alert('Không thể xuất bảng điểm: ' + apiErrorMessage(err));
+    }
+  };
+
   // Từ một phản ánh, mở trang chấm chi tiết của bài nộp tương ứng
   const handleOpenAppealSubmission = async (questionId: string, submissionId: string) => {
     try {
@@ -679,11 +731,18 @@ const DashboardContent: React.FC = () => {
     }
   };
 
-  const handleSelectSubmissionForGrading = async (sub: any) => {
-    localStorage.setItem('gradingSubmissionId', sub.id);
-    localStorage.setItem('gradingQuestionId', sub.questionId);
+  const handleSelectSubmissionForGrading = async (sub: any, navigate = true) => {
+    const seq = navSeq.current;
+    if (navigate) {
+      localStorage.setItem('gradingSubmissionId', sub.id);
+      localStorage.setItem('gradingQuestionId', sub.questionId);
+    }
+    // Người dùng đã sang trang khác trong lúc chờ API -> không kéo họ quay lại
+    const stale = () =>
+      navigate ? navSeq.current !== seq : !(viewRef.current.tab === 'grading' && viewRef.current.subId === sub.id);
     try {
       const res = await axios.get(`/evaluations/submission/${sub.id}`);
+      if (stale()) return;
       const evalData = res.data;
       setSelectedSubmission({ ...sub, evaluation: evalData });
 
@@ -701,13 +760,14 @@ const DashboardContent: React.FC = () => {
         setOverrideTotalScore(0);
         setOverrideSteps([]);
       }
-      setActiveTab('grading');
+      if (navigate) setActiveTab('grading');
     } catch (err) {
+      if (stale()) return;
       // If no evaluation exists yet, we can still load submission metadata
       setSelectedSubmission({ ...sub, evaluation: null });
       setOverrideTotalScore(0);
       setOverrideSteps([]);
-      setActiveTab('grading');
+      if (navigate) setActiveTab('grading');
     }
   };
 
@@ -723,14 +783,16 @@ const DashboardContent: React.FC = () => {
       await axios.post('/submissions/trigger-grading', { submissionIds: [submissionId] });
       alert('Đã gửi yêu cầu AI chấm bài! Hệ thống đang xử lý và sẽ tự động cập nhật kết quả trong giây lát.');
 
+      const questionId = selectedQuestionForSubmissions?.id;
       const refreshSubmission = async () => {
         try {
-          if (selectedQuestionForSubmissions) {
-            const subsRes = await axios.get(`/submissions/question/${selectedQuestionForSubmissions.id}`);
-            setSubmissions(subsRes.data);
+          if (questionId) {
+            const subsRes = await axios.get(`/submissions/question/${questionId}`);
+            // Chỉ cập nhật khi người dùng vẫn đang ở đúng câu hỏi / đúng bài; không chuyển trang
+            if (localStorage.getItem('gradingQuestionId') === questionId) setSubmissions(subsRes.data);
             const found = subsRes.data.find((s: any) => s.id === submissionId);
             if (found) {
-              handleSelectSubmissionForGrading(found);
+              handleSelectSubmissionForGrading(found, false);
             }
           }
         } catch (e) {
@@ -1039,6 +1101,7 @@ const DashboardContent: React.FC = () => {
                         <td className="hide-mobile" style={{ width: '60px' }}>{index + 1}</td>
                         <td>
                           <div style={{ fontWeight: '600' }}>{ex.title}</div>
+                          {ex.deadline && <div style={{ marginTop: '4px' }}><DeadlineBadge deadline={ex.deadline} compact /></div>}
                           {user?.role === 'TEACHER' && (
                             <div className="hide-mobile" style={{ fontSize: '11px', color: 'var(--text-muted)', fontFamily: 'monospace', marginTop: '2px' }}>ID: {ex.id}</div>
                           )}
@@ -1086,13 +1149,19 @@ const DashboardContent: React.FC = () => {
                       </button>
                     </h1>
                     <p className="page-subtitle">ID Kỳ thi: {selectedExam.id}</p>
+                    <ExamDeadlineEditor exam={selectedExam} onSaved={() => { refreshTeacherExamData(); fetchExams(); }} />
                   </>
                 )}
               </div>
               <div>
-                <button className="btn btn-primary" style={{ backgroundColor: '#ef4444' }} onClick={handleDeleteExam}>
-                  Xóa kỳ thi
-                </button>
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                  <button className="btn btn-secondary" onClick={handleExportGrades} title="Tải bảng điểm (CSV, mở bằng Excel)">
+                    Xuất bảng điểm
+                  </button>
+                  <button className="btn btn-primary" style={{ backgroundColor: '#ef4444' }} onClick={handleDeleteExam}>
+                    Xóa kỳ thi
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -1140,7 +1209,16 @@ const DashboardContent: React.FC = () => {
                   </span>
                 )}
               </button>
+              <button
+                className={`btn ${examSubTab === 'stats' ? 'btn-primary' : 'btn-secondary'}`}
+                style={{ padding: '8px 16px', borderRadius: '20px' }}
+                onClick={() => { setExamSubTab('stats'); refreshTeacherExamData(); loadExamAppeals(selectedExam.id); }}
+              >
+                Thống kê
+              </button>
             </div>
+
+            {examSubTab === 'stats' && <ExamStatsPanel exam={selectedExam} appeals={examAppeals} />}
 
             {/* Sub-tab 3: APPEALS */}
             {examSubTab === 'appeals' && (
@@ -1491,6 +1569,7 @@ const DashboardContent: React.FC = () => {
                     ) : (
                       <h1 className="page-title">{selectedExam.title}</h1>
                     )}
+                    {selectedExam.deadline && <div style={{ marginTop: '8px' }}><DeadlineBadge deadline={selectedExam.deadline} /></div>}
                     {examMenuOpen && (
                       <>
                         <div style={{ position: 'fixed', inset: 0, zIndex: 40 }} onClick={() => setExamMenuOpen(false)} />
@@ -1729,8 +1808,18 @@ const DashboardContent: React.FC = () => {
                         </div>
                       </div>
 
+                      {selectedExam.deadline && !isExpired(selectedExam.deadline) && (!sub || sub.status === 'NOT_SUBMITTED') && (
+                        <div style={{ marginBottom: '12px' }}><DeadlineBadge deadline={selectedExam.deadline} /></div>
+                      )}
                       {/* Submit Section or Submitted View */}
-                      {(!sub || sub.status === 'NOT_SUBMITTED') ? (
+                      {(!sub || sub.status === 'NOT_SUBMITTED') && isExpired(selectedExam.deadline) ? (
+                        <div style={{ border: '2px dashed var(--error-color)', borderRadius: '12px', padding: '24px 16px', textAlign: 'center', backgroundColor: 'var(--error-bg)' }}>
+                          <h4 style={{ color: 'var(--error-color)', marginBottom: '6px' }}>Đã hết hạn nộp bài</h4>
+                          <p style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>
+                            Kỳ thi này đã khóa nộp bài. Liên hệ giáo viên nếu bạn cần được gia hạn.
+                          </p>
+                        </div>
+                      ) : (!sub || sub.status === 'NOT_SUBMITTED') ? (
                         <div style={{ backgroundColor: 'var(--surface-subtle)', border: '2px dashed var(--border-color)', borderRadius: '12px', padding: '24px 16px', textAlign: 'center' }}>
                           <Upload size={36} style={{ color: 'var(--primary-color)', marginBottom: '12px' }} />
                           <h4 style={{ marginBottom: '8px' }}>Tải ảnh bài làm tự luận của bạn cho câu hỏi này</h4>
@@ -1812,13 +1901,15 @@ const DashboardContent: React.FC = () => {
                                 >
                                   <Eye size={14} /> Xem ảnh gốc
                                 </a>
-                                <button
-                                  className="btn btn-secondary"
-                                  style={{ backgroundColor: '#ef4444', color: 'white', border: 'none', fontSize: '12px', padding: '6px 12px', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
-                                  onClick={() => handleDeleteSubmission(sub.id)}
-                                >
-                                  <Trash size={14} /> Gỡ bài làm
-                                </button>
+                                {!isExpired(selectedExam.deadline) && (
+                                  <button
+                                    className="btn btn-secondary"
+                                    style={{ backgroundColor: '#ef4444', color: 'white', border: 'none', fontSize: '12px', padding: '6px 12px', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+                                    onClick={() => handleDeleteSubmission(sub.id)}
+                                  >
+                                    <Trash size={14} /> Gỡ bài làm
+                                  </button>
+                                )}
                               </div>
 
                               <ErrorMarkedImage
@@ -1920,11 +2011,20 @@ const DashboardContent: React.FC = () => {
                 <button className="btn btn-primary" disabled={selectedForGrading.size === 0} onClick={handleGradeSelected}>
                   Chấm {selectedForGrading.size > 0 ? `${selectedForGrading.size} ` : ''}bài đã chọn
                 </button>
+                <button className="btn btn-primary" style={{ backgroundColor: 'var(--success-color)' }} disabled={selectedForGrading.size === 0} onClick={handlePublishSelected}>
+                  Công bố {selectedForGrading.size > 0 ? `${selectedForGrading.size} ` : ''}bài đã chọn
+                </button>
                 <button
                   className="btn btn-secondary"
                   onClick={() => setSelectedForGrading(new Set(submissions.filter(needsGrading).map((s: any) => s.id)))}
                 >
                   Chọn tất cả bài chưa chấm
+                </button>
+                <button
+                  className="btn btn-secondary"
+                  onClick={() => setSelectedForGrading(new Set(submissions.filter((s: any) => getGradingState(s) === 'graded' && !s.isPublished).map((s: any) => s.id)))}
+                >
+                  Chọn bài đã chấm chưa công bố
                 </button>
                 {selectedForGrading.size > 0 && (
                   <button className="btn btn-secondary" onClick={() => setSelectedForGrading(new Set())}>Bỏ chọn</button>
@@ -2199,6 +2299,18 @@ const DashboardContent: React.FC = () => {
                     onChange={(e) => setNewExamTitle(e.target.value)}
                     required
                   />
+                </div>
+                <div className="form-group">
+                  <label className="form-label">Hạn nộp bài (không bắt buộc)</label>
+                  <input
+                    type="datetime-local"
+                    className="form-input"
+                    value={newExamDeadline}
+                    onChange={(e) => setNewExamDeadline(e.target.value)}
+                  />
+                  <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '6px' }}>
+                    Sau hạn này học sinh không thể nộp, nộp lại hay gỡ bài. Có thể đổi hoặc bỏ hạn sau.
+                  </div>
                 </div>
                 <div style={{ display: 'flex', gap: '16px', marginTop: '32px' }}>
                   <button type="submit" className="btn btn-primary" style={{ flex: 1 }}>

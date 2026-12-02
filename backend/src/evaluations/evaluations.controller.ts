@@ -1,4 +1,5 @@
-import { Controller, Post, Get, Put, Body, Param, UseGuards, Request } from '@nestjs/common';
+import { Controller, Post, Get, Put, Body, Param, UseGuards, Request, HttpCode } from '@nestjs/common';
+import { TriggerGradingDto } from '../submissions/dto/submission.dto';
 import { EvaluationsService } from './evaluations.service';
 import { AccessService } from '../common/access.service';
 import { OverrideEvaluationDto } from './dto/evaluation.dto';
@@ -41,6 +42,16 @@ export class EvaluationsController {
   async overrideEvaluation(@Param('id') id: string, @Body() dto: OverrideEvaluationDto, @Request() req) {
     await this.access.assertEvaluationOwner(req.user.id, id);
     return this.evaluationsService.overrideEvaluation(id, dto);
+  }
+
+  // Công bố hàng loạt các bài đã chọn
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.TEACHER)
+  @HttpCode(200)
+  @Post('publish-batch')
+  async publishMany(@Body() dto: TriggerGradingDto, @Request() req) {
+    await this.access.assertSubmissionsOwner(req.user.id, dto.submissionIds);
+    return this.evaluationsService.publishMany(dto.submissionIds);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)

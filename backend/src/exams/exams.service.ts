@@ -6,12 +6,21 @@ import { Role } from '@prisma/client';
 export class ExamsService {
   constructor(private prisma: PrismaService) {}
 
-  async create(title: string, teacherId: string) {
+  async create(title: string, teacherId: string, deadline?: string) {
     return this.prisma.exam.create({
       data: {
         title,
         teacherId,
+        deadline: deadline ? new Date(deadline) : null,
       },
+    });
+  }
+
+  // Đặt / đổi / bỏ hạn nộp (giáo viên phụ trách, kiểm tra quyền ở controller)
+  async setDeadline(id: string, deadline: string | null) {
+    return this.prisma.exam.update({
+      where: { id },
+      data: { deadline: deadline ? new Date(deadline) : null },
     });
   }
 
@@ -103,8 +112,12 @@ export class ExamsService {
             sub.transcript = null;
             sub.evaluation = null;
           } else if (sub.evaluation) {
-            // Cờ "nghi barem sai" chỉ dành cho giáo viên
-            for (const st of sub.evaluation.stepEvaluations as any[]) delete st.rubricIssue;
+            // Cờ "nghi barem sai" và kết luận gốc của AI chỉ dành cho giáo viên
+            delete (sub.evaluation as any).aiTotalScore;
+            for (const st of sub.evaluation.stepEvaluations as any[]) {
+              delete st.rubricIssue;
+              delete st.aiMarkedIncorrect;
+            }
           }
         }
       }

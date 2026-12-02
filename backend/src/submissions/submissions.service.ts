@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, ForbiddenException } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
 import { S3Service } from './s3.service';
 import { Prisma, Submission, SubmissionStatus, OcrStatus, TranscriptStatus } from '@prisma/client';
@@ -12,7 +12,20 @@ export class SubmissionsService {
     private evaluationsService: EvaluationsService,
   ) {}
 
+  // Sau hạn nộp của kỳ thi: học sinh không được nộp / nộp lại / gỡ bài
+  private async assertBeforeDeadline(questionId: string) {
+    const q = await this.prisma.question.findUnique({
+      where: { id: questionId },
+      select: { exam: { select: { deadline: true } } },
+    });
+    const deadline = q?.exam.deadline;
+    if (deadline && Date.now() > deadline.getTime()) {
+      throw new ForbiddenException(`Đã hết hạn nộp bài (hạn: ${deadline.toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })}).`);
+    }
+  }
+
   async getPresignedUrl(studentId: string, questionId: string, contentType: string, clientHost?: string) {
+    await this.assertBeforeDeadline(questionId);
     const question = await this.prisma.question.findUnique({
       where: { id: questionId },
     });
@@ -49,6 +62,7 @@ export class SubmissionsService {
   }
 
   async confirmSubmission(studentId: string, questionId: string, imageUrl: string) {
+    await this.assertBeforeDeadline(questionId);
     const existing = await this.prisma.submission.findFirst({
       where: { studentId, questionId },
     });
@@ -210,7 +224,7 @@ export class SubmissionsService {
 
     await this.prisma.submission.update({
       where: { id: sub.id },
-      data: { transcriptStatus: TranscriptStatus.PROCESSING },
+      data: { transcriptStatus: TranscriptStatus.PROCESSING, transcriptStartedAt: new Date() },
     });
 
     try {
@@ -268,7 +282,7 @@ export class SubmissionsService {
     // Ghi PROCESSING trước khi trả về, để giao diện hỏi lại ngay cũng thấy đúng trạng thái
     await this.prisma.submission.update({
       where: { id: submissionId },
-      data: { transcriptStatus: TranscriptStatus.PROCESSING },
+      data: { transcriptStatus: TranscriptStatus.PROCESSING, transcriptStartedAt: new Date() },
     });
     this.ensureTranscript(submissionId, true).catch((err) =>
       console.error(`[Error] Chép lại thất bại cho submission ${submissionId}:`, err.message),
@@ -308,7 +322,7 @@ export class SubmissionsService {
       // Đánh dấu "Đang chờ chấm"; saveAiEvaluation / saveAiEvaluationError sẽ trả lại trạng thái cũ
       await this.prisma.submission.update({
         where: { id: sub.id },
-        data: { status: SubmissionStatus.GRADING },
+        data: { status: SubmissionStatus.GRADING, gradingStartedAt: new Date() },
       });
 
       // Chạy nền: chép bài (hoặc dùng bài chép đã lưu) -> gửi Gemma chấm
@@ -410,6 +424,7 @@ export class SubmissionsService {
     if (submission.studentId !== studentId) {
       throw new BadRequestException('You are not authorized to delete this submission');
     }
+    await this.assertBeforeDeadline(submission.questionId);
 
     // Cascade delete evaluation and stepEvaluations first to satisfy DB constraints
     if (submission.evaluation) {

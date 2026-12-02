@@ -55,6 +55,7 @@ export class EvaluationsService {
         data: {
           submissionId: data.submission_id,
           totalScore: data.total_score,
+          aiTotalScore: data.total_score,
           isTeacherOverridden: false,
         },
       });
@@ -67,6 +68,7 @@ export class EvaluationsService {
               evaluationId: evaluation.id,
               rubricStepId: step.rubric_step_id,
               isMarkedIncorrect: step.is_marked_incorrect,
+              aiMarkedIncorrect: step.is_marked_incorrect,
               aiReasoning: step.ai_reasoning,
               rubricIssue: step.rubric_issue || null,
               errorMarks: step.error_marks?.length ? (step.error_marks as Prisma.InputJsonValue) : Prisma.DbNull,
@@ -178,7 +180,11 @@ export class EvaluationsService {
 
     // Cờ "nghi barem sai" chỉ dành cho giáo viên
     if (role === Role.STUDENT && submission.evaluation) {
-      for (const st of submission.evaluation.stepEvaluations as any[]) delete st.rubricIssue;
+      delete (submission.evaluation as any).aiTotalScore;
+      for (const st of submission.evaluation.stepEvaluations as any[]) {
+        delete st.rubricIssue;
+        delete st.aiMarkedIncorrect;
+      }
     }
     return submission.evaluation;
   }
@@ -225,6 +231,33 @@ export class EvaluationsService {
         },
       });
     });
+  }
+
+  /**
+   * Công bố hàng loạt. Bỏ qua bài chưa có kết quả, đang chờ AI chấm hoặc chấm lỗi;
+   * trả về số bài đã công bố và lý do bỏ qua để giáo viên biết.
+   */
+  async publishMany(submissionIds: string[]) {
+    const subs = await this.prisma.submission.findMany({
+      where: { id: { in: submissionIds } },
+      include: { evaluation: { include: { stepEvaluations: { select: { aiReasoning: true } } } } },
+    });
+    const skipped = { noResult: 0, grading: 0, error: 0, alreadyPublished: 0 };
+    const ids: string[] = [];
+    for (const sub of subs) {
+      if (sub.status === SubmissionStatus.GRADING) skipped.grading++;
+      else if (!sub.evaluation) skipped.noResult++;
+      else if (sub.evaluation.stepEvaluations.some((s) => s.aiReasoning?.startsWith('[LỖI CHẤM BÀI]'))) skipped.error++;
+      else if (sub.isPublished) skipped.alreadyPublished++;
+      else ids.push(sub.id);
+    }
+    if (ids.length) {
+      await this.prisma.submission.updateMany({
+        where: { id: { in: ids } },
+        data: { isPublished: true, status: SubmissionStatus.GRADED },
+      });
+    }
+    return { published: ids.length, skipped };
   }
 
   async publishEvaluation(submissionId: string) {
