@@ -15,7 +15,7 @@ Backend (`backend/`, NestJS 10 + Prisma):
 npm run start:dev                     # watch mode, port 3000
 npm run build                         # nest build (what CI runs)
 npx prisma validate && npx prisma generate
-npx prisma db push                    # schema sync; there is no migrations dir, and the prod container runs db push on start
+npx prisma db push                    # schema sync; no migrations dir. Prod: container CMD and `npm run start:prod` run db push on start; `.github/workflows/db-push.yml` pushes on schema changes to main (needs repo secret DATABASE_URL)
 ```
 
 Frontend (`frontend/`, React 18 + Vite):

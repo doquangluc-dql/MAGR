@@ -1,0 +1,51 @@
+name: DB - Sync Prisma schema to production
+
+# Đồng bộ backend/prisma/schema.prisma vào DB production bằng `prisma db push`.
+# Chạy tự động khi schema thay đổi trên main, hoặc bấm tay ở tab Actions (Run workflow).
+# Cần repo secret DATABASE_URL (Settings → Secrets and variables → Actions).
+# Với Neon, nên dùng connection string trực tiếp (không có "-pooler" trong host).
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'backend/prisma/schema.prisma'
+  workflow_dispatch:
+
+concurrency:
+  group: db-push-production
+  cancel-in-progress: false
+
+jobs:
+  db-push:
+    name: prisma db push (production)
+    runs-on: ubuntu-latest
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+    steps:
+      - name: Check DATABASE_URL secret
+        run: |
+          if [ -z "$DATABASE_URL" ]; then
+            echo "::error::Chưa có repo secret DATABASE_URL. Thêm ở Settings → Secrets and variables → Actions."
+            exit 1
+          fi
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install dependencies
+        working-directory: ./backend
+        run: npm ci
+
+      # Không dùng --accept-data-loss: nếu thay đổi có thể làm mất dữ liệu,
+      # bước này sẽ fail và in cảnh báo thay vì xoá dữ liệu production.
+      - name: prisma db push
+        working-directory: ./backend
+        run: npx prisma db push --skip-generate
